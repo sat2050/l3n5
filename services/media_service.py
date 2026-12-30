@@ -51,7 +51,8 @@ class MediaService:
             "-i", "-", "-i", audio_src, "-map", "0:v:0", "-map", "1:a?",
             *self._get_encoder_flags(), *self._get_audio_flags(), "-shortest", out_path
         ]
-        return subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        err_log = open(out_path + '.ffmpeg.log', 'w', encoding='utf-8')
+        return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err_log)
 
     def build_smart_highlight_reel(
         self,

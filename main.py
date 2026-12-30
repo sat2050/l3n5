@@ -39,7 +39,7 @@ def _worker(
     color = ColorService()
     lens = LensService(settings.lens_correction, settings.lens_k1)
     eye = EyeEnhanceService(settings.enhance_eyes, settings.eye_sharpen_strength)
-    face = FaceService(settings.db_path)
+    face = FaceService(settings.db_path) if job.detected_label in ('diver', 'human') else None
 
     temp = media.trim_lossless(job.source_file, job.start_time, job.end_time, job.id)
     final_out = os.path.join(settings.output_dir, f"{job.id}_final.mp4")
@@ -76,7 +76,7 @@ def _worker(
 
         if fc == max(0, total_f // 2):
             cv2.imwrite(thumb_out, framed, [cv2.IMWRITE_JPEG_QUALITY, 90])
-            people_found = face.identify_or_auto_enroll(framed, job.source_file)
+            people_found = face.identify_or_auto_enroll(framed, job.source_file) if face is not None else []
 
         pipe.stdin.write(framed.tobytes())
         fc += 1
