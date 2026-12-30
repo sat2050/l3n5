@@ -1,0 +1,260 @@
+import argparse
+import multiprocessing
+import os
+import webbrowser
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import Tuple
+import cv2
+from models import PipelineSettings, ClipJob, CatalogRecord
+from services.config_service import ConfigService
+from services.logging_service import LoggingService
+from services.hardware_service import HardwareService
+from services.preflight_service import PreflightService
+from services.detection_service import DetectionService
+from services.photo_service import PhotoService
+from services.media_service import MediaService
+from services.color_service import ColorService
+from services.lens_service import LensService
+from services.eye_enhance_service import EyeEnhanceService
+from services.tracking_service import TrackingService
+from services.face_service import FaceService
+from services.metadata_service import MetadataService
+from services.catalog_service import CatalogService
+from services.cleanup_service import CleanupService
+
+def _worker(
+    job: ClipJob,
+    settings: PipelineSettings,
+    log_queue: multiprocessing.Queue
+) -> Tuple[str, str, CatalogRecord]:
+    LoggingService.configure_worker_logger(log_queue)
+    logger = LoggingService.get_logger("VideoWorker")
+    res = settings.target_resolution
+
+    media = MediaService(
+        settings.output_dir, res, settings.fps,
+        settings.ffmpeg_encoder, settings.denoise_audio
+    )
+    color = ColorService()
+    lens = LensService(settings.lens_correction, settings.lens_k1)
+    eye = EyeEnhanceService(settings.enhance_eyes, settings.eye_sharpen_strength)
+    face = FaceService(settings.db_path)
+
+    temp = media.trim_lossless(job.source_file, job.start_time, job.end_time, job.id)
+    final_out = os.path.join(settings.output_dir, f"{job.id}_final.mp4")
+    thumb_out = os.path.join(settings.output_dir, f"{job.id}_thumb.jpg")
+
+    cap = cv2.VideoCapture(temp)
+    fps = cap.get(cv2.CAP_PROP_FPS) or settings.fps
+    in_sz = (
+        int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
+        int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    )
+    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cparams = color.resolve_parameters(cap, job.color)
+
+    ret, f1 = cap.read()
+    tracker = TrackingService(job.tracking, in_sz, res, settings.vertical_reel)
+    if ret:
+        tracker.initialize(lens.undistort_frame(f1))
+    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+
+    pipe = media.open_render_pipe(temp, final_out, fps)
+    fc = 0
+    people_found = []
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        rect = lens.undistort_frame(frame)
+        graded = color.grade_frame(rect, cparams)
+        einfo = eye.detect_animal_eye(graded, tracker.current_bbox)
+        graded, _ = eye.enhance_subject_eye(graded, job.detected_label, tracker.current_bbox)
+        framed = tracker.process_frame(graded, (einfo[0], einfo[1]) if einfo else None)
+
+        if fc == max(0, total_f // 2):
+            cv2.imwrite(thumb_out, framed, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            people_found = face.identify_or_auto_enroll(framed, job.source_file)
+
+        pipe.stdin.write(framed.tobytes())
+        fc += 1
+
+    pipe.stdin.close()
+    pipe.wait()
+    cap.release()
+    if os.path.exists(temp):
+        os.remove(temp)
+
+    meta = MetadataService.extract_video_metadata(job.source_file)
+    site = (
+        settings.dive_site
+        if settings.dive_site != "Unknown Location"
+        else (MetadataService.resolve_place_from_gps(meta.gps_coords) or settings.dive_site)
+    )
+    size_mb = os.path.getsize(final_out) / (1024 * 1024) if os.path.exists(final_out) else 0.0
+    rec = CatalogRecord(
+        clip_id=job.id,
+        file_path=final_out,
+        thumbnail_path=thumb_out,
+        source_file=job.source_file,
+        dive_site=site,
+        detected_label=job.detected_label,
+        duration_sec=round(fc / fps, 2),
+        resolution=f"{res[0]}x{res[1]}",
+        is_vertical=settings.vertical_reel,
+        red_boost=cparams.red_boost,
+        clahe_clip=cparams.clahe_clip,
+        file_size_mb=size_mb,
+        media_type="video",
+        camera_model=meta.camera_model,
+        gps_coords=meta.gps_coords,
+        people=", ".join(people_found),
+        capture_year=meta.capture_year,
+        capture_date=meta.capture_date,
+        fps=fps,
+        tags=", ".join(people_found)
+    )
+    logger.info(f"[{job.id}] Rendered {fc} frames -> {final_out}")
+    return job.id, final_out, rec
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="L3N5_z0s0 Autonomous Media Studio")
+    p.add_argument("--autonomous", action="store_true", help="Scan videos & photos -> render -> catalog")
+    p.add_argument("--gallery", action="store_true", help="Build and open visual HTML gallery")
+    p.add_argument("--search", type=str, help="Search across people, year, place, species, lens")
+    p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [angle]")
+    p.add_argument("--rename-person", nargs=2, help="Rename auto-enrolled person: --rename-person Person_01 Rohan")
+    p.add_argument("--list-faces", action="store_true", help="List all enrolled & auto-detected people")
+    p.add_argument("--dir", default=".", help="Root media directory (supports nested folders)")
+    p.add_argument("--config-dir", default="./config", help="JSON config folder")
+    p.add_argument("--site", type=str, help="Location / dive site name")
+    p.add_argument("--lens-align", choices=["none", "gopro_wide", "gopro_superview", "canon_ultrawide"])
+    p.add_argument("--vertical", action="store_true", help="9:16 vertical reel output")
+    p.add_argument("--music", type=str, help="Background MP3/WAV track for highlight reel")
+    p.add_argument("--purge-raw", action="store_true", help="Move empty/blurry/processed originals to Recycle Bin")
+    p.add_argument("--dry-run", action="store_true", help="Preview actions & generate rejected_preview.html")
+    args = p.parse_args()
+
+    settings, ai_cfg, _ = ConfigService(args.config_dir).load_all()
+    if args.site:
+        settings.dive_site = args.site
+    if args.vertical:
+        settings.vertical_reel = True
+    if args.lens_align:
+        settings.lens_correction = args.lens_align
+    if args.music:
+        settings.music_track = args.music
+
+    log_q = LoggingService.setup_main_logger(settings.log_dir)
+    try:
+        if args.enroll_face:
+            angle = args.enroll_face[2] if len(args.enroll_face) >= 3 else "front"
+            FaceService(settings.db_path).enroll_person(args.enroll_face[0], args.enroll_face[1], angle)
+            return
+
+        if args.rename_person:
+            FaceService(settings.db_path).rename_person(args.rename_person[0], args.rename_person[1])
+            return
+
+        if args.list_faces:
+            for person in FaceService(settings.db_path).list_enrolled_people():
+                print(f"{person['person_name']} | angles={person['angle_count']} ({person['angles']})")
+            return
+
+        if args.search is not None:
+            for h in CatalogService(settings.db_path).search(query=args.search):
+                print(f"[{h['clip_id']}] {h['detected_label']} | {h['dive_site']} ({h['capture_year']}) | People: {h['people']}")
+            return
+
+        if args.gallery:
+            out_html = CatalogService(settings.db_path).export_html_gallery()
+            webbrowser.open(Path(out_html).as_uri())
+            return
+
+        if args.autonomous:
+            gt, gm, ram = HardwareService.detect_system_specs()
+            settings.gpu_type, settings.gpu_model, settings.ram_gb = gt, gm, ram
+
+            det_cfg = ai_cfg.get("detection", {})
+            det = DetectionService(
+                det_cfg.get("general_yolo_model", "yolov8n.pt"),
+                det_cfg.get("confidence_threshold", 0.30),
+                det_cfg.get("video_sample_fps", 3.0)
+            )
+            jobs, empty_vids = det.scan_directory(
+                args.dir,
+                det_cfg.get("min_clip_sec", 3.0),
+                det_cfg.get("merge_gap_sec", 2.5),
+                det_cfg.get("pad_sec", 1.5)
+            )
+
+            pq_cfg = ai_cfg.get("photo_quality", {})
+            photo_svc = PhotoService(
+                settings.output_dir,
+                settings.dive_site,
+                settings.db_path,
+                det_cfg.get("general_yolo_model", "yolov8s.pt"),
+                det_cfg.get("marine_yolo_model"),
+                pq_cfg.get("global_blur_threshold", 110.0),
+                pq_cfg.get("subject_blur_threshold", 85.0),
+                settings.lens_correction
+            )
+            p_recs, _, purge_photos = photo_svc.scan_and_process_directory(
+                args.dir,
+                pq_cfg.get("deduplicate_bursts", True),
+                pq_cfg.get("burst_hamming_threshold", 8)
+            )
+
+            cat = CatalogService(settings.db_path)
+            for pr in p_recs:
+                cat.upsert_clip(pr)
+
+            if jobs and PreflightService.validate_environment([j.source_file for j in jobs], settings.output_dir):
+                workers, _ = settings.get_safe_worker_count()
+                ctx = multiprocessing.get_context("spawn")
+                out_map = {}
+                pending = []
+
+                for j in jobs:
+                    fout = os.path.join(settings.output_dir, f"{j.id}_final.mp4")
+                    if settings.resume and CleanupService._is_valid_video(fout):
+                        out_map[j.id] = fout
+                    else:
+                        pending.append(j)
+
+                if pending:
+                    with ProcessPoolExecutor(max_workers=min(workers, len(pending)), mp_context=ctx) as ex:
+                        futs = {ex.submit(_worker, j, settings, log_q): j for j in pending}
+                        for f in as_completed(futs):
+                            jid, opath, rec = f.result()
+                            out_map[jid] = opath
+                            if opath:
+                                cat.upsert_clip(rec)
+
+                if settings.merge_highlight_reel:
+                    MediaService(
+                        settings.output_dir, settings.target_resolution,
+                        settings.fps, settings.ffmpeg_encoder
+                    ).build_smart_highlight_reel(
+                        [out_map.get(j.id, "") for j in jobs],
+                        settings.highlight_filename,
+                        settings.reel_clip_sec,
+                        settings.transition_type,
+                        settings.transition_sec,
+                        settings.music_track,
+                        settings.music_volume
+                    )
+
+            if args.purge_raw or args.dry_run:
+                cleaner = CleanupService(settings.output_dir, settings.use_recycle_bin)
+                if args.dry_run:
+                    cleaner.build_rejected_preview_html(empty_vids + purge_photos)
+                cleaner.purge_unwanted_and_processed_raw(jobs, empty_vids, args.dry_run)
+                cleaner.purge_raw_photos(p_recs, purge_photos, args.dry_run)
+    finally:
+        LoggingService.shutdown()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,13 @@
+opencv-contrib-python
+numpy
+ultralytics
+insightface
+onnxruntime-gpu
+rawpy
+pillow
+pillow-heif
+exifread
+piexif
+reverse_geocoder
+send2trash
+pytest

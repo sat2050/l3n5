@@ -1,0 +1,10 @@
+{
+  "active_profile": "none",
+  "custom_k1": null,
+  "profiles": {
+    "none": null,
+    "gopro_wide": {"focal_scale": 0.62, "dist_coeffs": [-0.265, 0.088, 0.0, 0.0]},
+    "gopro_superview": {"focal_scale": 0.54, "dist_coeffs": [-0.335, 0.125, 0.0, 0.0]},
+    "canon_ultrawide": {"focal_scale": 0.72, "dist_coeffs": [-0.165, 0.042, 0.0, 0.0]}
+  }
+}

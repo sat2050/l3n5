@@ -1,0 +1,39 @@
+{
+  "paths": {
+    "input_dir": ".",
+    "output_dir": "./processed",
+    "log_dir": "./logs",
+    "db_path": "./z0s0_catalog.db",
+    "gallery_html": "./processed/gallery.html"
+  },
+  "hardware": {
+    "auto_detect": true,
+    "gpu_type": "nvidia",
+    "gpu_model": "GeForce RTX 5070",
+    "ram_gb": 16,
+    "max_workers": 2,
+    "use_cuda_decode": true
+  },
+  "video": {
+    "vertical_reel": true,
+    "widescreen_resolution":"3840x2160",
+    "vertical_resolution": "2160x3840",
+    "fps": 60,
+    "denoise_audio": true
+  },
+  "highlight_reel": {
+    "enabled": true,
+    "filename": "z0s0_highlight_reel.mp4",
+    "max_clip_sec": 4.0,
+    "transition_type": "dissolve",
+    "transition_sec": 0.5,
+    "music_track": "",
+    "music_volume": 0.22
+  },
+  "safety": {
+    "resume_checkpoints": true,
+    "use_recycle_bin": true,
+    "min_free_space_multiplier": 2.5,
+    "log_retention_days": 30
+  }
+}
