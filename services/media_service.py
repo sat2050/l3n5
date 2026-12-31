@@ -112,3 +112,58 @@ class MediaService:
         ])
         res = subprocess.run(cmd, capture_output=True, text=True)
         return out_path if res.returncode == 0 else ""
+
+    @staticmethod
+    def detect_audio_beat_intervals(audio_path: str, clip_count: int, fallback_sec: float = 3.0) -> list:
+        if not audio_path or not os.path.exists(audio_path):
+            return [fallback_sec] * clip_count
+        try:
+            import wave
+            import numpy as np
+            wav_tmp = audio_path
+            if not audio_path.lower().endswith(".wav"):
+                wav_tmp = audio_path + "_tmp_beats.wav"
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", audio_path, "-ac", "1", "-ar", "16000", wav_tmp], capture_output=True)
+            with wave.open(wav_tmp, "rb") as wf:
+                sr = wf.getframerate()
+                samples = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32)
+            if wav_tmp != audio_path and os.path.exists(wav_tmp):
+                os.remove(wav_tmp)
+            hop = sr // 10
+            energies = np.array([np.mean(samples[i:i + hop] ** 2) for i in range(0, len(samples) - hop, hop)])
+            flux = np.maximum(0.0, np.diff(energies, prepend=energies[0]))
+            thresh = float(np.percentile(flux, 82))
+            beats = [0.0]
+            for idx, val in enumerate(flux):
+                t = idx * 0.1
+                if val >= thresh and (t - beats[-1]) >= 1.8:
+                    beats.append(round(t, 2))
+            intervals = [round(beats[i + 1] - beats[i], 2) for i in range(len(beats) - 1)]
+            if not intervals:
+                return [fallback_sec] * clip_count
+            return [intervals[i % len(intervals)] for i in range(clip_count)]
+        except Exception:
+            return [fallback_sec] * clip_count
+
+    def build_beat_synced_reel(
+        self,
+        clip_paths: list,
+        output_filename: str = "beat_synced_reel.mp4",
+        music_track: str = "",
+        music_volume: float = 0.85
+    ) -> str:
+        valid = [p for p in clip_paths if p and os.path.exists(p)]
+        if not valid:
+            return ""
+        durations = self.detect_audio_beat_intervals(music_track, len(valid), fallback_sec=2.8)
+        trimmed = []
+        for idx, (vp, dur) in enumerate(zip(valid, durations)):
+            seg = os.path.join(self.output_dir, f"_beat_seg_{idx:03d}.mp4")
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", vp, "-t", str(dur), "-c", "copy", seg], capture_output=True)
+            if os.path.exists(seg):
+                trimmed.append(seg)
+        out = self.build_smart_highlight_reel(trimmed, output_filename, 4.0, "fade", 0.35, music_track, music_volume)
+        for s in trimmed:
+            if os.path.exists(s):
+                os.remove(s)
+        return out

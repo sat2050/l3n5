@@ -8,6 +8,7 @@ from ultralytics import YOLO
 from models import ColorConfig, CatalogRecord
 from services.color_service import ColorService
 from services.eye_enhance_service import EyeEnhanceService
+from services.taxonomy_service import TaxonomyService
 from services.face_service import FaceService
 from services.lens_service import LensService
 from services.media_scanner import MediaScanner
@@ -70,11 +71,20 @@ class PhotoService:
         self.subject_blur_threshold = subject_blur_threshold
         self.color = ColorService() if color_mode == "seathru" else None
         self.eye_enhancer = EyeEnhanceService(enabled=enable_eye)
+        self.taxonomy = TaxonomyService()
         self.lens = LensService(profile=lens_profile)
         self.face_svc = FaceService(db_path=db_path) if enable_face else None
         self.logger = LoggingService.get_logger("PhotoService")
         os.makedirs(self.output_dir, exist_ok=True)
-        self.general_yolo = YOLO(general_model_path)
+        self.wildlife_prompts = ["jellyfish", "marine invertebrate", "fish", "bird", "mammal", "reptile", "person"]
+        self.is_world_model = False
+        try:
+            self.general_yolo = YOLO("yolov8s-worldv2.pt")
+            if hasattr(self.general_yolo, "set_classes"):
+                self.general_yolo.set_classes(self.wildlife_prompts)
+                self.is_world_model = True
+        except Exception:
+            self.general_yolo = YOLO(general_model_path)
         self.marine_yolo = (
             YOLO(marine_model_path)
             if marine_model_path and os.path.exists(marine_model_path)
@@ -150,16 +160,32 @@ class PhotoService:
         best_lbl = None
         best_box = None
         best_c = 0.0
-        for res in self.general_yolo.predict(bgr, imgsz=640, conf=0.32, verbose=False):
+        for res in self.general_yolo.predict(bgr, imgsz=640, conf=0.26, verbose=False):
             for box in res.boxes:
                 cid = int(box.cls[0])
                 conf = float(box.conf[0])
-                if cid in self.COCO_MAP and conf > best_c:
-                    best_c = conf
-                    best_lbl = self.COCO_MAP[cid]
+                if self.is_world_model and cid < len(self.wildlife_prompts):
+                    raw_name = self.wildlife_prompts[cid]
+                    lbl = "human" if raw_name in ("person", "portrait") else raw_name.replace(" ", "_")
+                elif cid in self.COCO_MAP:
+                    lbl = res.names.get(cid, self.COCO_MAP[cid]).replace(" ", "_")
+                else:
+                    continue
+                # Prioritize birds/animals over human if both appear
+                eff_conf = conf * (0.75 if lbl == "human" else 1.0)
+                if eff_conf > best_c:
+                    best_c = eff_conf
+                    best_lbl = lbl
                     x1, y1, x2, y2 = map(int, box.xyxy[0])
                     best_box = (x1, y1, x2 - x1, y2 - y1)
         if best_lbl is not None:
+            if best_lbl != 'human' and best_box is not None:
+                bx, by, bw, bh = best_box
+                crop = bgr[max(0, by):min(h, by + bh), max(0, bx):min(w, bx + bw)]
+                if crop.size > 0:
+                    sp_lbl, _ = self.taxonomy.classify_crop(crop, best_lbl)
+                    if sp_lbl:
+                        best_lbl = sp_lbl
             return best_lbl, best_box, is_uw
 
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)

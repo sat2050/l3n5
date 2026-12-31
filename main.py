@@ -15,6 +15,7 @@ from services.hardware_service import HardwareService
 from services.preflight_service import PreflightService
 from services.detection_service import DetectionService
 from services.marine_trainer_service import MarineTrainerService
+from services.taxonomy_service import TaxonomyService
 from services.photo_service import PhotoService
 from services.media_service import MediaService
 from services.color_service import ColorService
@@ -161,10 +162,23 @@ def main() -> None:
     p = argparse.ArgumentParser(description="L3N5_z0s0 Autonomous Media Studio")
     p.add_argument("--autonomous", action="store_true", help="Scan videos & photos -> extract quality clips -> catalog")
     p.add_argument("--train-marine", action="store_true", help="Fine-tune marine_yolov8s.pt on harvested dive footage")
+    p.add_argument("--sync-taxonomy", action="store_true", help="Sync species taxonomy from WoRMS marine database into data/organisms_taxonomy.json")
     p.add_argument("--ui", action="store_true", help="Launch Catalog Studio Viewer, Tagger & Trimmer")
     p.add_argument("--dump-editor", action="store_true", help="Launch Raw Camera Dump NLE Triage & Multi-Cut Studio")
+    p.add_argument("--analyze-dump", action="store_true", help="Analyze raw dump Hero Scores, BioCLIP species & generate JSON/HTML report")
+    p.add_argument("--auto-trash-rejects", action="store_true", help="Move reject-tier blurry files to Recycle Bin during --analyze-dump")
+    p.add_argument("--auto-keep-heroes", action="store_true", help="Auto-transform and catalog hero-tier photos during --analyze-dump")
+    p.add_argument("--aspect", choices=["original", "16:9", "9:16", "4:5"], default="original", help="Smart saliency aspect crop")
+    p.add_argument("--dehaze", type=float, default=0.0, help="Guided underwater dehaze strength (0.0 to 1.0)")
+    p.add_argument("--denoise", type=float, default=0.0, help="Edge-aware bilateral denoise strength (0.0 to 1.0)")
+    p.add_argument("--pop", type=float, default=0.0, help="Frequency-separation micro-texture strength (0.0 to 1.0)")
+        p.add_argument("--clarity", type=float, default=0.0, help="Adobe midtone Clarity boost (-1.0 to 1.0)")
+        p.add_argument("--lut", choices=["none", "uw_coral_pop", "teal_orange", "kodak_2383"], default="none", help="3D Cinema LUT preset")
     p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
-    p.add_argument("--search", type=str, help="Search across people, year, place, species, lens")
+    p.add_argument("--trip-map", action="store_true", help="Generate and open interactive GPS Trip Map & Wildlife Checklist")
+    p.add_argument("--search", type=str, help="Keyword search across catalog")
+        p.add_argument("--semantic-search", type=str, help="Natural-language CLIP visual search (e.g. 'cuttlefish over coral')")
+        p.add_argument("--beat-reel", action="store_true", help="Build a beat-synced highlight reel from catalog videos")
     p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [era/angle]")
     p.add_argument("--rename-person", nargs=2, help="Rename auto-enrolled person: --rename-person Person_01 Rohan")
     p.add_argument("--list-faces", action="store_true", help="List all enrolled & auto-detected people")
@@ -215,7 +229,20 @@ def main() -> None:
                 print(f"{person['person_name']} | angles={person['angle_count']} ({person['angles']})")
             return
 
-        if args.search is not None:
+        if args.semantic_search:
+                hits = SemanticSearchService(settings.db_path).search_by_text(args.semantic_search)
+                print(f"Semantic matches for '{args.semantic_search}':")
+                for h in hits[:15]:
+                    print(f"  [score={h['semantic_score']:.3f}] {h['clip_id']} | {h['detected_label']} | {h['dive_site']}")
+                return
+
+            if args.beat_reel:
+                vids = [r["file_path"] for r in CatalogService(settings.db_path).search() if r["media_type"] == "video"]
+                out = MediaService(settings.output_dir, settings.target_resolution, settings.fps, settings.ffmpeg_encoder).build_beat_synced_reel(vids, "beat_synced_reel.mp4", settings.music_track, settings.music_volume)
+                print(f"Created beat-synced highlight reel -> {out}")
+                return
+
+            if args.search is not None:
             hits = CatalogService(settings.db_path).search(query=args.search if args.search.strip() else None)
             print(f"Found {len(hits)} catalog item(s):")
             for h in hits:
@@ -230,9 +257,19 @@ def main() -> None:
             StudioUIService(settings.db_path, settings.output_dir).serve()
             return
 
+        if args.trip_map:
+            map_html = WatchService(".", settings, ai_cfg).export_trip_map_and_checklist()
+            webbrowser.open(Path(map_html).as_uri())
+            return
+
         if args.gallery:
             out_html = CatalogService(settings.db_path).export_html_gallery()
             webbrowser.open(Path(out_html).as_uri())
+            return
+
+        if args.sync_taxonomy:
+            added = TaxonomyService().sync_from_worms_api()
+            print(f"Synced {added} species into data/organisms_taxonomy.json")
             return
 
         if args.train_marine:

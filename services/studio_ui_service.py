@@ -11,6 +11,7 @@ import cv2
 from send2trash import send2trash
 from models import CatalogRecord
 from services.catalog_service import CatalogService
+from services.semantic_search_service import SemanticSearchService
 from services.media_service import MediaService
 from services.logging_service import LoggingService
 
@@ -41,8 +42,7 @@ class StudioUIService:
             ).fetchone()
             thm_row = conn.execute("SELECT thumbnail_path FROM clips WHERE clip_id=?", (clip_id,)).fetchone()
             if row:
-                conn.execute("DELETE FROM clips_fts WHERE clip_id=?", (clip_id,))
-                conn.execute("INSERT INTO clips_fts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)
+                conn.execute("INSERT INTO clips_fts(clips_fts) VALUES('rebuild')")
 
         # Save user-verified thumbnail to ./marine_dataset/verified_feedback/<species>/ for specialist fine-tuning
         if cur.rowcount > 0 and thm_row and thm_row[0] and os.path.exists(thm_row[0]) and clean_lbl:
@@ -130,7 +130,7 @@ button{padding:9px 14px;border-radius:8px;border:none;font-weight:600;cursor:poi
 button.sec{background:#1e3a5f}button.danger{background:#991b1b}button.ok{background:#047857}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 </style></head><body>
-<div id="sidebar"><input id="search" type="text" placeholder="Search species, site, person, tag..." oninput="renderList()"><div id="list"></div></div>
+<div id="sidebar"><div style="padding:8px 12px;background:#040b0f;border-bottom:1px solid #1e495e;display:flex;justify-content:space-between;font-size:0.76rem"><strong style="color:#38bdf8">Catalog Studio</strong><a href="http://127.0.0.1:8766" target="_blank" style="color:#7dd3fc;text-decoration:none">Raw Dump NLE -></a></div><input id="search" type="text" placeholder="Search species, site, person, tag..." oninput="renderList()"><div id="list"></div></div>
 <div id="main">
   <div class="row" style="justify-content:space-between"><h3 id="title" style="margin:0;color:#38bdf8">Select a clip</h3><span id="status" style="font-size:0.85rem;color:#34d399"></span></div>
   <div id="stage"></div>
@@ -193,6 +193,13 @@ load();
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
                     self.wfile.write(html_page)
+                elif u.path == "/api/semantic":
+                    q = parse_qs(u.query).get("q", [""])[0]
+                    res = SemanticSearchService(service.db_path).search_by_text(q) if q.strip() else service.catalog.search()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(res).encode("utf-8"))
                 elif u.path == "/api/clips":
                     data = json.dumps(service.catalog.search()).encode("utf-8")
                     self.send_response(200)

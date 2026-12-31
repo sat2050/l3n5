@@ -228,3 +228,97 @@ def test_dump_editor_list_files(tmp_path):
     assert len(items) == 2
     assert items[0]["type"] == "video"
     assert items[1]["type"] == "photo"
+
+def test_external_taxonomy_database():
+    from services.taxonomy_service import TaxonomyService
+    ts = TaxonomyService("./data/organisms_taxonomy.json")
+    assert "jellyfish" in ts.taxonomy
+    assert any("Box jellyfish" in s for s in ts.taxonomy["jellyfish"])
+    assert "bird" in ts.taxonomy
+
+def test_perceptual_transform_service():
+    from services.transform_service import TransformService
+    img = np.full((360, 640, 3), (140, 120, 40), dtype=np.uint8)
+    cv2.circle(img, (213, 120), 40, (240, 230, 220), -1)
+    scores = TransformService.score_perceptual_hero_quality(img, focal_xy=(0.33, 0.33))
+    assert "hero_score" in scores
+    cropped = TransformService.smart_aspect_crop(img, aspect="9:16", focal_xy=(0.33, 0.33))
+    assert cropped.shape[0] == 360 and cropped.shape[1] == 202
+    graded = TransformService.guided_dehaze_and_grade(img, dehaze_strength=0.5, magenta_tint=6, denoise_strength=0.4, micro_contrast=0.5)
+    assert graded.shape == img.shape
+
+def test_dump_analysis_report_generation(tmp_path):
+    from services.dump_editor_service import DumpEditorService
+    pic = tmp_path / "hero_bird.jpg"
+    img = np.full((360, 640, 3), (120, 140, 110), dtype=np.uint8)
+    cv2.circle(img, (213, 120), 45, (240, 240, 240), -1)
+    cv2.imwrite(str(pic), img)
+
+    ed = DumpEditorService(dump_dir=str(tmp_path), output_dir=str(tmp_path / "out"), db_path=str(tmp_path / "rep.db"))
+    rep = ed.generate_dump_report(folder=str(tmp_path), site="BetaSite")
+    assert rep["total_files"] == 1
+    assert os.path.exists(rep["json_report"])
+    assert os.path.exists(rep["html_report"])
+
+def test_travel_watcher_burst_and_trip_map(tmp_path):
+    from services.watch_service import WatchService
+    sync_dir = tmp_path / "CloudSync" / "Andaman_Day1"
+    sync_dir.mkdir(parents=True)
+
+    # Create 2 identical burst photos -> watcher should keep 1 and deduplicate the 2nd
+    img = np.full((360, 640, 3), (120, 140, 110), dtype=np.uint8)
+    cv2.circle(img, (213, 120), 45, (240, 240, 240), -1)
+    p1, p2 = sync_dir / "BURST_01.JPG", sync_dir / "BURST_02.JPG"
+    cv2.imwrite(str(p1), img)
+    cv2.imwrite(str(p2), img)
+
+    settings = PipelineSettings(output_dir=str(tmp_path / "out"), db_path=str(tmp_path / "t.db"))
+    watcher = WatchService(
+        watch_dir=str(tmp_path / "CloudSync"), settings=settings, ai_cfg={},
+        settle_sec=0, free_cloud_space=True, build_daily_reel=False
+    )
+    stats = watcher.scan_once()
+    assert stats["photos"] == 2
+    assert stats["heroes"] == 1
+    assert not p1.exists() and not p2.exists()
+    assert os.path.exists(str(tmp_path / "out" / "trip_map.html"))
+
+def test_cinema_math_models():
+    from services.transform_service import TransformService
+    img = np.full((180, 320, 3), (110, 140, 80), dtype=np.uint8)
+    cv2.rectangle(img, (80, 50), (200, 140), (220, 180, 90), -1)
+
+    wb = TransformService.bradford_white_balance(img, temp_shift=0.3, tint_shift=0.4)
+    cdl = TransformService.asc_cdl_grade(wb, slope=(1.05, 1.0, 0.95), power=(0.95, 1.0, 1.02), saturation=1.15)
+    aces = TransformService.aces_filmic_tonemap(cdl, exposure_ev=0.1)
+    freq = TransformService.frequency_separation_detail(aces, texture_gain=1.3)
+    clar = TransformService.adobe_clarity_midtone_contrast(freq, clarity=0.4)
+    fft_clean = TransformService.fft_periodic_band_filter(clar)
+    dx, dy = TransformService.phase_correlation_shift(img, img)
+
+    assert fft_clean.shape == img.shape
+    assert abs(dx) < 0.01 and abs(dy) < 0.01
+
+def test_semantic_search_and_bokeh(tmp_path):
+    from services.semantic_search_service import SemanticSearchService
+    from services.transform_service import TransformService
+    from services.media_service import MediaService
+
+    db = str(tmp_path / "sem.db")
+    pic = tmp_path / "reef_cuttle.jpg"
+    img = np.full((180, 320, 3), (40, 120, 160), dtype=np.uint8)
+    cv2.circle(img, (160, 90), 35, (230, 210, 180), -1)
+    cv2.imwrite(str(pic), img)
+
+    bokeh_img = TransformService.simulated_subject_bokeh(img, bokeh_strength=0.6, focal_xy=(0.5, 0.5))
+    split_img = TransformService.build_before_after_split_card(img, bokeh_img, "BOKEH")
+    assert split_img.shape == img.shape
+
+    cat = CatalogService(db)
+    cat.upsert_clip(CatalogRecord("C_SEM_1", str(pic), str(pic), str(pic), "Andaman", "cuttlefish", 0.0, "320x180", False, 0.0, 0.0, 1.0, media_type="photo"))
+    sem = SemanticSearchService(db)
+    hits = sem.search_by_text("cuttlefish")
+    assert len(hits) == 1 and hits[0]["clip_id"] == "C_SEM_1"
+
+    beats = MediaService.detect_audio_beat_intervals("", 3, fallback_sec=2.5)
+    assert beats == [2.5, 2.5, 2.5]
