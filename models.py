@@ -34,6 +34,10 @@ class PipelineSettings:
     eye_sharpen_strength: float = 0.65
     resume: bool = True
     use_recycle_bin: bool = True
+    enable_lens_correction: bool = False
+    enable_eye_enhancement: bool = False
+    enable_face_recognition: bool = False
+    bypass_preflight: bool = True
     merge_highlight_reel: bool = True
     highlight_filename: str = "z0s0_highlight_reel.mp4"
     reel_clip_sec: float = 4.0

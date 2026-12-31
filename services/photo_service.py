@@ -64,10 +64,10 @@ class PhotoService:
         self.dive_site = dive_site
         self.blur_threshold = blur_threshold
         self.subject_blur_threshold = subject_blur_threshold
-        self.color = ColorService()
-        self.eye_enhancer = EyeEnhanceService()
+        self.color = ColorService() if color_mode == "seathru" else None
+        self.eye_enhancer = EyeEnhanceService(enabled=enable_eye)
         self.lens = LensService(profile=lens_profile)
-        self.face_svc = FaceService(db_path=db_path)
+        self.face_svc = FaceService(db_path=db_path) if enable_face else None
         self.logger = LoggingService.get_logger("PhotoService")
         os.makedirs(self.output_dir, exist_ok=True)
         self.general_yolo = YOLO(general_model_path)
@@ -282,7 +282,7 @@ class PhotoService:
                 graded = cv2.fastNlMeansDenoisingColored(graded, None, 5, 5, 7, 21)
 
             graded, eye_ok = self.eye_enhancer.enhance_subject_eye(graded, c.category, c.bbox)
-            people = self.face_svc.identify_or_auto_enroll(graded, c.primary_path) if c.category == "human" else []
+            people = self.face_svc.identify_or_auto_enroll(graded, c.primary_path) if (self.face_svc is not None and c.category == "human") else []
 
             pid = f"R5MK2_{c.stem}"
             out_jpg = os.path.join(self.output_dir, f"{pid}_final.jpg")

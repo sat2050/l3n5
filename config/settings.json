@@ -16,16 +16,22 @@
   },
   "video": {
     "vertical_reel": false,
-    "widescreen_resolution": "3840x2160",
-    "vertical_resolution": "2160x3840",
+    "widescreen_resolution": [
+      3840,
+      2160
+    ],
+    "vertical_resolution": [
+      1080,
+      1920
+    ],
     "fps": 60,
-    "denoise_audio": true,
+    "denoise_audio": false,
     "bypass_tracking": true,
     "color_mode": "raw",
     "magenta_tint": 8
   },
   "highlight_reel": {
-    "enabled": true,
+    "enabled": false,
     "filename": "z0s0_highlight_reel.mp4",
     "max_clip_sec": 4.0,
     "transition_type": "dissolve",
@@ -37,6 +43,12 @@
     "resume_checkpoints": true,
     "use_recycle_bin": true,
     "min_free_space_multiplier": 2.5,
-    "log_retention_days": 30
+    "log_retention_days": 30,
+    "bypass_preflight": true
+  },
+  "services": {
+    "enable_face_recognition": false,
+    "enable_eye_enhancement": false,
+    "enable_lens_correction": false
   }
 }

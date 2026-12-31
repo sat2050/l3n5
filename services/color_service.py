@@ -19,7 +19,7 @@ class ColorService:
     _depth_device = "cpu"
     _depth_init_attempted = False
 
-    def __init__(self, use_depth_anything: bool = True):
+    def __init__(self, use_depth_anything: bool = False):
         self.logger = LoggingService.get_logger("ColorService")
         self.use_depth_anything = use_depth_anything
         self._locked_gains: Optional[Tuple[float, float, float]] = None

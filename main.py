@@ -23,6 +23,7 @@ from services.tracking_service import TrackingService
 from services.face_service import FaceService
 from services.metadata_service import MetadataService
 from services.catalog_service import CatalogService
+from services.studio_ui_service import StudioUIService
 from services.cleanup_service import CleanupService
 
 def _worker(
@@ -38,9 +39,9 @@ def _worker(
         settings.output_dir, res, settings.fps,
         settings.ffmpeg_encoder, settings.denoise_audio
     )
-    color = ColorService()
-    lens = LensService(settings.lens_correction, settings.lens_k1)
-    eye = EyeEnhanceService(settings.enhance_eyes, settings.eye_sharpen_strength)
+    color = ColorService() if settings.color_mode == "seathru" else None
+    lens = LensService(settings.lens_correction if settings.enable_lens_correction else "none", settings.lens_k1)
+    eye = EyeEnhanceService(settings.enable_eye_enhancement and settings.enhance_eyes, settings.eye_sharpen_strength)
     face = FaceService(settings.db_path) if job.detected_label in ('diver', 'human') else None
 
     raw_cut = media.trim_lossless(job.source_file, job.start_time, job.end_time, job.id)
@@ -127,7 +128,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description="L3N5_z0s0 Autonomous Media Studio")
     p.add_argument("--autonomous", action="store_true", help="Scan videos & photos -> render -> catalog")
     p.add_argument("--train-marine", action="store_true", help="Fine-tune marine_yolov8s.pt on harvested dive footage")
-    p.add_argument("--gallery", action="store_true", help="Build and open visual HTML gallery")
+    p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
+    p.add_argument("--ui", action="store_true", help="Launch interactive local Studio Viewer, Tagger & Trimmer")
     p.add_argument("--search", type=str, help="Search across people, year, place, species, lens")
     p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [angle]")
     p.add_argument("--rename-person", nargs=2, help="Rename auto-enrolled person: --rename-person Person_01 Rohan")
@@ -171,6 +173,10 @@ def main() -> None:
         if args.search is not None:
             for h in CatalogService(settings.db_path).search(query=args.search):
                 print(f"[{h['clip_id']}] {h['detected_label']} | {h['dive_site']} ({h['capture_year']}) | People: {h['people']}")
+            return
+
+        if args.ui:
+            StudioUIService(settings.db_path, settings.output_dir).serve()
             return
 
         if args.gallery:
@@ -234,7 +240,7 @@ def main() -> None:
             for pr in p_recs:
                 cat.upsert_clip(pr)
 
-            if jobs and PreflightService.validate_environment([j.source_file for j in jobs], settings.output_dir):
+            if jobs and (settings.bypass_preflight or PreflightService.validate_environment([j.source_file for j in jobs], settings.output_dir)):
                 workers, _ = settings.get_safe_worker_count()
                 ctx = multiprocessing.get_context("spawn")
                 out_map = {}

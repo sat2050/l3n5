@@ -203,3 +203,18 @@ def test_marine_active_learning_and_trainer(tmp_path):
     assert os.path.exists(yaml_file)
     assert "stonefish" in open(yaml_file, encoding="utf-8").read()
     assert "nudibranch" in open(yaml_file, encoding="utf-8").read()
+
+def test_studio_ui_metadata_update(tmp_path):
+    from services.studio_ui_service import StudioUIService
+    db = str(tmp_path / "ui.db")
+    t = tmp_path / "t.jpg"
+    v = tmp_path / "v.mp4"
+    t.write_bytes(b"img")
+    v.write_bytes(b"vid")
+    cat = CatalogService(db)
+    cat.upsert_clip(CatalogRecord("CLIP_1", str(v), str(t), "src.mp4", "Reef", "fish", 4.0, "3840x2160", False, 0.0, 0.0, 5.0))
+    ui = StudioUIService(db_path=db, output_dir=str(tmp_path))
+    assert ui.update_metadata("CLIP_1", "mating_cuttlefish", "Andaman", "Rohan", "macro, hero_shot") is True
+    hits = cat.search(query="mating_cuttlefish")
+    assert len(hits) == 1
+    assert "hero_shot" in hits[0]["tags"]
