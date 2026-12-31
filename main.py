@@ -172,13 +172,13 @@ def main() -> None:
     p.add_argument("--dehaze", type=float, default=0.0, help="Guided underwater dehaze strength (0.0 to 1.0)")
     p.add_argument("--denoise", type=float, default=0.0, help="Edge-aware bilateral denoise strength (0.0 to 1.0)")
     p.add_argument("--pop", type=float, default=0.0, help="Frequency-separation micro-texture strength (0.0 to 1.0)")
-        p.add_argument("--clarity", type=float, default=0.0, help="Adobe midtone Clarity boost (-1.0 to 1.0)")
-        p.add_argument("--lut", choices=["none", "uw_coral_pop", "teal_orange", "kodak_2383"], default="none", help="3D Cinema LUT preset")
+    p.add_argument("--clarity", type=float, default=0.0, help="Adobe midtone Clarity boost (-1.0 to 1.0)")
+    p.add_argument("--lut", choices=["none", "uw_coral_pop", "teal_orange", "kodak_2383", "velvia_50", "bleach_bypass", "bw_silver"], default="none", help="3D Cinema LUT preset")
     p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--trip-map", action="store_true", help="Generate and open interactive GPS Trip Map & Wildlife Checklist")
     p.add_argument("--search", type=str, help="Keyword search across catalog")
-        p.add_argument("--semantic-search", type=str, help="Natural-language CLIP visual search (e.g. 'cuttlefish over coral')")
-        p.add_argument("--beat-reel", action="store_true", help="Build a beat-synced highlight reel from catalog videos")
+    p.add_argument("--semantic-search", type=str, help="Natural-language CLIP visual search (e.g. 'cuttlefish over coral')")
+    p.add_argument("--beat-reel", action="store_true", help="Build a beat-synced highlight reel from catalog videos")
     p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [era/angle]")
     p.add_argument("--rename-person", nargs=2, help="Rename auto-enrolled person: --rename-person Person_01 Rohan")
     p.add_argument("--list-faces", action="store_true", help="List all enrolled & auto-detected people")
@@ -230,19 +230,19 @@ def main() -> None:
             return
 
         if args.semantic_search:
-                hits = SemanticSearchService(settings.db_path).search_by_text(args.semantic_search)
-                print(f"Semantic matches for '{args.semantic_search}':")
-                for h in hits[:15]:
-                    print(f"  [score={h['semantic_score']:.3f}] {h['clip_id']} | {h['detected_label']} | {h['dive_site']}")
-                return
+            hits = SemanticSearchService(settings.db_path).search_by_text(args.semantic_search)
+            print(f"Semantic matches for '{args.semantic_search}':")
+            for h in hits[:15]:
+                print(f"  [score={h['semantic_score']:.3f}] {h['clip_id']} | {h['detected_label']} | {h['dive_site']}")
+            return
 
-            if args.beat_reel:
-                vids = [r["file_path"] for r in CatalogService(settings.db_path).search() if r["media_type"] == "video"]
-                out = MediaService(settings.output_dir, settings.target_resolution, settings.fps, settings.ffmpeg_encoder).build_beat_synced_reel(vids, "beat_synced_reel.mp4", settings.music_track, settings.music_volume)
-                print(f"Created beat-synced highlight reel -> {out}")
-                return
+        if args.beat_reel:
+            vids = [r["file_path"] for r in CatalogService(settings.db_path).search() if r["media_type"] == "video"]
+            out = MediaService(settings.output_dir, settings.target_resolution, settings.fps, settings.ffmpeg_encoder).build_beat_synced_reel(vids, "beat_synced_reel.mp4", settings.music_track, settings.music_volume)
+            print(f"Created beat-synced highlight reel -> {out}")
+            return
 
-            if args.search is not None:
+        if args.search is not None:
             hits = CatalogService(settings.db_path).search(query=args.search if args.search.strip() else None)
             print(f"Found {len(hits)} catalog item(s):")
             for h in hits:

@@ -322,3 +322,17 @@ def test_semantic_search_and_bokeh(tmp_path):
 
     beats = MediaService.detect_audio_beat_intervals("", 3, fallback_sec=2.5)
     assert beats == [2.5, 2.5, 2.5]
+
+def test_full_pro_color_grading_suite():
+    from services.transform_service import TransformService
+    img = np.full((180, 320, 3), (90, 130, 70), dtype=np.uint8)
+    cv2.circle(img, (160, 90), 40, (220, 190, 140), -1)
+
+    for preset in ("none", "uw_coral_pop", "teal_orange", "kodak_2383", "velvia_50", "bleach_bypass", "bw_silver"):
+        out = TransformService.full_color_grade(
+            img, exposure=0.2, contrast=0.2, highlights=-0.2, shadows=0.3,
+            temp=0.2, tint=0.3, vibrance=0.3, saturation=0.1,
+            clarity=0.3, dehaze=0.3, denoise=0.2, bokeh=0.3,
+            vignette=0.3, lut_preset=preset, focal_xy=(0.5, 0.5)
+        )
+        assert out.shape == img.shape

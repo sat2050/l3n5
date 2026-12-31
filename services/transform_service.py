@@ -272,3 +272,99 @@ class TransformService:
         cv2.putText(card, "RAW", (24, 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (255, 255, 255), 2, cv2.LINE_AA)
         cv2.putText(card, label or "GRADED", (mid + 24, 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (56, 189, 248), 2, cv2.LINE_AA)
         return card
+
+    @classmethod
+    def full_color_grade(
+        cls,
+        bgr: np.ndarray,
+        exposure: float = 0.0,
+        contrast: float = 0.0,
+        highlights: float = 0.0,
+        shadows: float = 0.0,
+        temp: float = 0.0,
+        tint: float = 0.0,
+        vibrance: float = 0.0,
+        saturation: float = 0.0,
+        clarity: float = 0.0,
+        dehaze: float = 0.0,
+        denoise: float = 0.0,
+        bokeh: float = 0.0,
+        vignette: float = 0.0,
+        lut_preset: str = "none",
+        focal_xy: Optional[Tuple[float, float]] = None
+    ) -> np.ndarray:
+        out = bgr.copy()
+
+        # 1. Bilateral Denoise & Dark-Channel Guided Dehaze
+        if denoise > 0.01:
+            out = cv2.bilateralFilter(out, d=int(5 + denoise * 4), sigmaColor=25.0 + denoise * 45.0, sigmaSpace=12.0)
+        if dehaze > 0.01:
+            img_f = out.astype(np.float32) / 255.0
+            dark = cv2.erode(np.min(img_f, axis=2), cv2.getStructuringElement(cv2.MORPH_RECT, (15, 15)))
+            trans = np.clip(1.0 - (0.75 * dehaze) * cv2.bilateralFilter(dark, 9, 0.15, 15.0), 0.25, 1.0)[:, :, None]
+            atm = np.percentile(img_f.reshape(-1, 3), 98.5, axis=0)[None, None, :]
+            out = (np.clip((img_f - atm) / trans + atm, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+        # 2. Bradford LMS White Balance (Temp & Green-Magenta Tint)
+        if abs(temp) > 0.01 or abs(tint) > 0.01:
+            out = cls.bradford_white_balance(out, temp_shift=temp, tint_shift=tint)
+
+        # 3. Linear Exposure, Contrast Pivot, Highlights & Shadows Recovery
+        if any(abs(v) > 0.01 for v in (exposure, contrast, highlights, shadows)):
+            rgb = cv2.cvtColor(out, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+            if abs(exposure) > 0.01:
+                rgb = np.clip(rgb * (2.0 ** exposure), 0.0, 1.0)
+            luma = (0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2])[:, :, None]
+            if abs(shadows) > 0.01:
+                sh_mask = (1.0 - luma) ** 2.2
+                rgb = np.clip(rgb + (shadows * 0.35) * sh_mask, 0.0, 1.0)
+            if abs(highlights) > 0.01:
+                hi_mask = luma ** 2.2
+                rgb = np.clip(rgb + (highlights * 0.35) * hi_mask, 0.0, 1.0)
+            if abs(contrast) > 0.01:
+                pivot = 0.435
+                c_factor = 1.0 + contrast * 0.65
+                rgb = np.clip((rgb - pivot) * c_factor + pivot, 0.0, 1.0)
+            out = cv2.cvtColor((rgb * 255.0).astype(np.uint8), cv2.COLOR_RGB2BGR)
+
+        # 4. Adobe Midtone Clarity & Saliency Subject Bokeh
+        if abs(clarity) > 0.01:
+            out = cls.adobe_clarity_midtone_contrast(out, clarity=clarity)
+        if bokeh > 0.01:
+            out = cls.simulated_subject_bokeh(out, bokeh_strength=bokeh, focal_xy=focal_xy)
+
+        # 5. Smart Vibrance (protects saturated channels) & Global Saturation
+        if abs(vibrance) > 0.01 or abs(saturation) > 0.01:
+            hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
+            s_norm = hsv[:, :, 1] / 255.0
+            if abs(vibrance) > 0.01:
+                vib_gain = 1.0 + vibrance * 0.65 * (1.0 - s_norm)
+                hsv[:, :, 1] = np.clip(hsv[:, :, 1] * vib_gain, 0.0, 255.0)
+            if abs(saturation) > 0.01:
+                hsv[:, :, 1] = np.clip(hsv[:, :, 1] * (1.0 + saturation * 0.65), 0.0, 255.0)
+            out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+
+        # 6. Expanded Cinema 3D LUT Presets
+        if lut_preset == "velvia_50":
+            out = cls.asc_cdl_grade(out, slope=(1.06, 1.02, 1.05), power=(0.94, 0.96, 0.94), saturation=1.28)
+        elif lut_preset == "bleach_bypass":
+            gray = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)
+            g3 = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR).astype(np.float32)
+            blend = np.clip(0.55 * out.astype(np.float32) + 0.45 * g3, 0, 255).astype(np.uint8)
+            out = cls.asc_cdl_grade(blend, slope=(1.12, 1.12, 1.12), offset=(-0.03, -0.03, -0.03), saturation=0.75)
+        elif lut_preset == "bw_silver":
+            gray = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)
+            clahe_g = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8)).apply(gray)
+            out = cv2.cvtColor(clahe_g, cv2.COLOR_GRAY2BGR)
+        elif lut_preset and lut_preset != "none":
+            out = cls.apply_3d_lut(out, preset=lut_preset)
+
+        # 7. Optical Radial Vignette
+        if abs(vignette) > 0.01:
+            h, w = out.shape[:2]
+            yy, xx = np.ogrid[:h, :w]
+            r2 = ((xx - w / 2.0) / (w / 2.0)) ** 2 + ((yy - h / 2.0) / (h / 2.0)) ** 2
+            mask = np.clip(1.0 - vignette * 0.45 * r2, 0.25, 1.35)[:, :, None].astype(np.float32)
+            out = np.clip(out.astype(np.float32) * mask, 0.0, 255.0).astype(np.uint8)
+
+        return out
