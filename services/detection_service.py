@@ -201,7 +201,7 @@ class DetectionService:
                             best_lbl = lbl_name.replace(" ", "_")
 
                 if self.specialist_model is not None:
-                    for r in self.specialist_model.predict(frame, imgsz=640, conf=self.conf_threshold, verbose=False):
+                    for r in self.specialist_model.predict(frame, imgsz=640, conf=self.conf_threshold, half=True, verbose=False):
                         for b in r.boxes:
                             cid = int(b.cls[0])
                             conf = float(b.conf[0])

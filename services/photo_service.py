@@ -58,7 +58,11 @@ class PhotoService:
         marine_model_path: Optional[str] = None,
         blur_threshold: float = 110.0,
         subject_blur_threshold: float = 85.0,
-        lens_profile: str = "none"
+        lens_profile: str = "none",
+        color_mode: str = "raw",
+        magenta_tint: int = 8,
+        enable_face: bool = False,
+        enable_eye: bool = False
     ):
         self.output_dir = output_dir
         self.dive_site = dive_site

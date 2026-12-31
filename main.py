@@ -1,6 +1,7 @@
 import argparse
 import multiprocessing
 import os
+import shutil
 import webbrowser
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -17,14 +18,22 @@ from services.marine_trainer_service import MarineTrainerService
 from services.photo_service import PhotoService
 from services.media_service import MediaService
 from services.color_service import ColorService
+from services.tracking_service import TrackingService
 from services.lens_service import LensService
 from services.eye_enhance_service import EyeEnhanceService
-from services.tracking_service import TrackingService
 from services.face_service import FaceService
 from services.metadata_service import MetadataService
 from services.catalog_service import CatalogService
-from services.studio_ui_service import StudioUIService
 from services.cleanup_service import CleanupService
+from services.studio_ui_service import StudioUIService
+
+def _apply_magenta_tint(frame: np.ndarray, tint: int) -> np.ndarray:
+    if tint <= 0:
+        return frame
+    lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    a = np.clip(a.astype(np.int16) + int(tint), 0, 255).astype(np.uint8)
+    return cv2.cvtColor(cv2.merge([l, a, b]), cv2.COLOR_LAB2BGR)
 
 def _worker(
     job: ClipJob,
@@ -39,30 +48,63 @@ def _worker(
         settings.output_dir, res, settings.fps,
         settings.ffmpeg_encoder, settings.denoise_audio
     )
-    color = ColorService() if settings.color_mode == "seathru" else None
-    lens = LensService(settings.lens_correction if settings.enable_lens_correction else "none", settings.lens_k1)
-    eye = EyeEnhanceService(settings.enable_eye_enhancement and settings.enhance_eyes, settings.eye_sharpen_strength)
-    face = FaceService(settings.db_path) if job.detected_label in ('diver', 'human') else None
-
     raw_cut = media.trim_lossless(job.source_file, job.start_time, job.end_time, job.id)
-    temp = TrackingService.stabilize_clip_file(raw_cut, job.source_file)
     final_out = os.path.join(settings.output_dir, f"{job.id}_final.mp4")
     thumb_out = os.path.join(settings.output_dir, f"{job.id}_thumb.jpg")
 
+    is_pure_passthrough = (
+        settings.bypass_tracking
+        and settings.color_mode == "raw"
+        and not settings.enable_lens_correction
+        and not settings.enable_eye_enhancement
+        and not settings.vertical_reel
+    )
+    if is_pure_passthrough and os.path.exists(raw_cut):
+        shutil.move(raw_cut, final_out)
+        cap = cv2.VideoCapture(final_out)
+        fps = cap.get(cv2.CAP_PROP_FPS) or settings.fps
+        total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, total_f // 2))
+        ret, mid_frm = cap.read()
+        people_found = []
+        if ret:
+            cv2.imwrite(thumb_out, mid_frm, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            if settings.enable_face_recognition and job.detected_label in ("diver", "human", "scuba_diver"):
+                people_found = FaceService(settings.db_path).identify_or_auto_enroll(mid_frm, job.source_file)
+        cap.release()
+        meta = MetadataService.extract_video_metadata(job.source_file)
+        site = settings.dive_site if settings.dive_site != "Unknown Location" else (MetadataService.resolve_place_from_gps(meta.gps_coords) or settings.dive_site)
+        rec = CatalogRecord(
+            clip_id=job.id, file_path=final_out, thumbnail_path=thumb_out, source_file=job.source_file,
+            dive_site=site, detected_label=job.detected_label, duration_sec=round(total_f / max(fps, 1.0), 2),
+            resolution=f"{w}x{h}", is_vertical=False, red_boost=0.0, clahe_clip=0.0,
+            file_size_mb=os.path.getsize(final_out) / (1024 * 1024), media_type="video",
+            camera_model=meta.camera_model, gps_coords=meta.gps_coords, people=", ".join(people_found),
+            capture_year=meta.capture_year, capture_date=meta.capture_date, fps=fps,
+            tags=", ".join([job.detected_label, f"{w}x{h}", "lossless_cut"] + people_found)
+        )
+        logger.info(f"[{job.id}] Lossless fast-cut ({job.detected_label}) -> {final_out}")
+        return job.id, final_out, rec
+
+    color = ColorService() if settings.color_mode == "seathru" else None
+    lens = LensService(settings.lens_correction if settings.enable_lens_correction else "none", settings.lens_k1)
+    eye = EyeEnhanceService(settings.enable_eye_enhancement and settings.enhance_eyes, settings.eye_sharpen_strength)
+    face = FaceService(settings.db_path) if (settings.enable_face_recognition and job.detected_label in ("diver", "human", "scuba_diver")) else None
+    temp = raw_cut if settings.bypass_tracking else TrackingService.stabilize_clip_file(raw_cut, job.source_file)
+
     cap = cv2.VideoCapture(temp)
     fps = cap.get(cv2.CAP_PROP_FPS) or settings.fps
-    in_sz = (
-        int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
-        int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    )
+    in_sz = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    cparams = color.resolve_parameters(cap, job.color)
-
-    ret, f1 = cap.read()
-    tracker = TrackingService(job.tracking, in_sz, res, settings.vertical_reel)
-    if ret:
-        tracker.initialize(lens.undistort_frame(f1))
-    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+    cparams = color.resolve_parameters(cap, job.color) if color is not None else job.color
+    tracker = None
+    if not settings.bypass_tracking:
+        ret_f1, f1 = cap.read()
+        tracker = TrackingService(job.tracking, in_sz, res, settings.vertical_reel)
+        if ret_f1:
+            tracker.initialize(lens.undistort_frame(f1))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
     pipe = media.open_render_pipe(temp, final_out, fps)
     fc = 0
@@ -73,16 +115,23 @@ def _worker(
         if not ret:
             break
         rect = lens.undistort_frame(frame)
-        graded = color.grade_frame(rect, cparams)
-        einfo = eye.detect_animal_eye(graded, tracker.current_bbox)
-        graded, _ = eye.enhance_subject_eye(graded, job.detected_label, tracker.current_bbox)
-        framed = tracker.process_frame(graded, (einfo[0], einfo[1]) if einfo else None)
+        if settings.color_mode == "seathru" and color is not None:
+            graded = color.grade_frame(rect, cparams)
+        elif settings.color_mode == "magenta":
+            graded = _apply_magenta_tint(rect, settings.magenta_tint)
+        else:
+            graded = rect
+        graded, _ = eye.enhance_subject_eye(graded, job.detected_label, tracker.current_bbox if tracker else job.tracking.initial_bbox)
+        if tracker is not None:
+            out_frame = tracker.process_frame(graded)
+        else:
+            out_frame = cv2.resize(graded, res, interpolation=cv2.INTER_LANCZOS4) if (graded.shape[1], graded.shape[0]) != res else graded
 
         if fc == max(0, total_f // 2):
-            cv2.imwrite(thumb_out, framed, [cv2.IMWRITE_JPEG_QUALITY, 90])
-            people_found = face.identify_or_auto_enroll(framed, job.source_file) if face is not None else []
+            cv2.imwrite(thumb_out, out_frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            people_found = face.identify_or_auto_enroll(out_frame, job.source_file) if face is not None else []
 
-        pipe.stdin.write(framed.tobytes())
+        pipe.stdin.write(out_frame.tobytes())
         fc += 1
 
     pipe.stdin.close()
@@ -93,50 +142,36 @@ def _worker(
             os.remove(f_tmp)
 
     meta = MetadataService.extract_video_metadata(job.source_file)
-    site = (
-        settings.dive_site
-        if settings.dive_site != "Unknown Location"
-        else (MetadataService.resolve_place_from_gps(meta.gps_coords) or settings.dive_site)
-    )
+    site = settings.dive_site if settings.dive_site != "Unknown Location" else (MetadataService.resolve_place_from_gps(meta.gps_coords) or settings.dive_site)
     size_mb = os.path.getsize(final_out) / (1024 * 1024) if os.path.exists(final_out) else 0.0
+    tags = [job.detected_label, f"{res[0]}x{res[1]}"] + ([f"magenta:{settings.magenta_tint}"] if settings.color_mode == "magenta" else [settings.color_mode]) + people_found
     rec = CatalogRecord(
-        clip_id=job.id,
-        file_path=final_out,
-        thumbnail_path=thumb_out,
-        source_file=job.source_file,
-        dive_site=site,
-        detected_label=job.detected_label,
-        duration_sec=round(fc / fps, 2),
-        resolution=f"{res[0]}x{res[1]}",
-        is_vertical=settings.vertical_reel,
-        red_boost=cparams.red_boost,
-        clahe_clip=cparams.clahe_clip,
-        file_size_mb=size_mb,
-        media_type="video",
-        camera_model=meta.camera_model,
-        gps_coords=meta.gps_coords,
-        people=", ".join(people_found),
-        capture_year=meta.capture_year,
-        capture_date=meta.capture_date,
-        fps=fps,
-        tags=", ".join([job.detected_label, f"{res[0]}x{res[1]}", f"red_boost:{cparams.red_boost}"] + people_found)
+        clip_id=job.id, file_path=final_out, thumbnail_path=thumb_out, source_file=job.source_file,
+        dive_site=site, detected_label=job.detected_label, duration_sec=round(fc / fps, 2),
+        resolution=f"{res[0]}x{res[1]}", is_vertical=settings.vertical_reel, red_boost=0.0, clahe_clip=0.0,
+        file_size_mb=size_mb, media_type="video", camera_model=meta.camera_model, gps_coords=meta.gps_coords,
+        people=", ".join(people_found), capture_year=meta.capture_year, capture_date=meta.capture_date,
+        fps=fps, tags=", ".join(tags)
     )
-    logger.info(f"[{job.id}] Rendered {fc} frames -> {final_out}")
+    logger.info(f"[{job.id}] Rendered {fc} frames ({job.detected_label}) -> {final_out}")
     return job.id, final_out, rec
 
 def main() -> None:
     p = argparse.ArgumentParser(description="L3N5_z0s0 Autonomous Media Studio")
-    p.add_argument("--autonomous", action="store_true", help="Scan videos & photos -> render -> catalog")
+    p.add_argument("--autonomous", action="store_true", help="Scan videos & photos -> extract quality clips -> catalog")
     p.add_argument("--train-marine", action="store_true", help="Fine-tune marine_yolov8s.pt on harvested dive footage")
-    p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--ui", action="store_true", help="Launch interactive local Studio Viewer, Tagger & Trimmer")
+    p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--search", type=str, help="Search across people, year, place, species, lens")
-    p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [angle]")
+    p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [era/angle]")
     p.add_argument("--rename-person", nargs=2, help="Rename auto-enrolled person: --rename-person Person_01 Rohan")
     p.add_argument("--list-faces", action="store_true", help="List all enrolled & auto-detected people")
     p.add_argument("--dir", default=".", help="Root media directory (supports nested folders)")
     p.add_argument("--config-dir", default="./config", help="JSON config folder")
     p.add_argument("--site", type=str, help="Location / dive site name")
+    p.add_argument("--year", type=int, help="Override capture year (e.g., 1984)")
+    p.add_argument("--scanned-prints", action="store_true", help="Restore & preserve vintage scanned paper prints")
+    p.add_argument("--magenta-tint", type=int, help="Override LAB magenta tint (e.g., 8)")
     p.add_argument("--lens-align", choices=["none", "gopro_wide", "gopro_superview", "canon_ultrawide"])
     p.add_argument("--vertical", action="store_true", help="9:16 vertical reel output")
     p.add_argument("--music", type=str, help="Background MP3/WAV track for highlight reel")
@@ -147,9 +182,17 @@ def main() -> None:
     settings, ai_cfg, _ = ConfigService(args.config_dir).load_all()
     if args.site:
         settings.dive_site = args.site
+    if args.year:
+        settings.override_year = args.year
+    if args.scanned_prints:
+        settings.scanned_prints = True
+    if args.magenta_tint is not None:
+        settings.color_mode = "magenta" if args.magenta_tint > 0 else "raw"
+        settings.magenta_tint = max(0, args.magenta_tint)
     if args.vertical:
         settings.vertical_reel = True
     if args.lens_align:
+        settings.enable_lens_correction = (args.lens_align != "none")
         settings.lens_correction = args.lens_align
     if args.music:
         settings.music_track = args.music
@@ -171,8 +214,10 @@ def main() -> None:
             return
 
         if args.search is not None:
-            for h in CatalogService(settings.db_path).search(query=args.search):
-                print(f"[{h['clip_id']}] {h['detected_label']} | {h['dive_site']} ({h['capture_year']}) | People: {h['people']}")
+            hits = CatalogService(settings.db_path).search(query=args.search if args.search.strip() else None)
+            print(f"Found {len(hits)} catalog item(s):")
+            for h in hits:
+                print(f"  [{h['clip_id']}] {h['media_type'].upper()} | Species: {h['detected_label']} | Site: {h['dive_site']} ({h['capture_year']}) | Tags: {h['tags']}")
             return
 
         if args.ui:
@@ -214,7 +259,7 @@ def main() -> None:
             )
             jobs, empty_vids = det.scan_directory(
                 args.dir,
-                det_cfg.get("min_clip_sec", 3.0),
+                det_cfg.get("min_clip_sec", 2.5),
                 det_cfg.get("merge_gap_sec", 2.5),
                 det_cfg.get("pad_sec", 1.5)
             )
@@ -228,12 +273,18 @@ def main() -> None:
                 det_cfg.get("marine_yolo_model"),
                 pq_cfg.get("global_blur_threshold", 110.0),
                 pq_cfg.get("subject_blur_threshold", 85.0),
-                settings.lens_correction
+                settings.lens_correction if settings.enable_lens_correction else "none",
+                color_mode=settings.color_mode,
+                magenta_tint=settings.magenta_tint,
+                enable_face=settings.enable_face_recognition,
+                enable_eye=settings.enable_eye_enhancement
             )
             p_recs, _, purge_photos = photo_svc.scan_and_process_directory(
                 args.dir,
                 pq_cfg.get("deduplicate_bursts", True),
-                pq_cfg.get("burst_hamming_threshold", 8)
+                pq_cfg.get("burst_hamming_threshold", 8),
+                scanned_prints=settings.scanned_prints,
+                override_year=settings.override_year
             )
 
             cat = CatalogService(settings.db_path)
@@ -276,19 +327,7 @@ def main() -> None:
                         settings.music_volume
                     )
 
-    
-            al_cfg = ai_cfg.get("active_learning", {})
-            if al_cfg.get("enabled", True):
-                trainer = MarineTrainerService(
-                    dataset_dir=al_cfg.get("dataset_dir", "./marine_dataset"),
-                    specialist_weights=det_cfg.get("marine_yolo_model", "marine_yolov8s.pt"),
-                    base_weights=det_cfg.get("general_yolo_model", "yolov8s.pt"),
-                    class_names=det_cfg.get("marine_prompts")
-                )
-                if trainer.count_training_samples() >= al_cfg.get("auto_retrain_threshold", 60):
-                    trainer.train_and_promote(epochs=al_cfg.get("train_epochs", 25), imgsz=al_cfg.get("imgsz", 640))
-
-        if args.purge_raw or args.dry_run:
+            if args.purge_raw or args.dry_run:
                 cleaner = CleanupService(settings.output_dir, settings.use_recycle_bin)
                 if args.dry_run:
                     cleaner.build_rejected_preview_html(empty_vids + purge_photos)
