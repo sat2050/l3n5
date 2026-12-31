@@ -4,17 +4,27 @@
     "general_yolo_model": "yolov8s.pt",
     "marine_yolo_model": "marine_yolov8s.pt",
     "marine_prompts": [
+      "nudibranch",
+      "seahorse",
+      "pygmy seahorse",
       "cuttlefish",
       "mating cuttlefish",
       "octopus",
       "squid",
-      "sea turtle",
+      "shark",
+      "reef shark",
       "manta ray",
       "stingray",
-      "shark",
-      "nudibranch",
+      "stonefish",
+      "scorpionfish",
+      "frogfish",
+      "snapper",
+      "pufferfish",
+      "boxfish",
+      "trevally",
       "moray eel",
-      "reef fish",
+      "sea turtle",
+      "small reef fish",
       "scuba diver"
     ],
     "video_sample_fps": 3.0,
@@ -51,5 +61,13 @@
     "cosine_threshold": 0.36,
     "min_face_px": 36,
     "model_cache_dir": "./models_cache"
+  },
+  "active_learning": {
+    "enabled": true,
+    "dataset_dir": "./marine_dataset",
+    "pseudo_label_conf": 0.72,
+    "auto_retrain_threshold": 60,
+    "train_epochs": 25,
+    "imgsz": 640
   }
 }

@@ -78,7 +78,7 @@ def test_cuttlefish_zebra_stripe_and_motion_detection(mock_yolo_cls):
         cv2.rectangle(f2, (x + 6, 75), (x + 18, 295), col, -1)
 
     prev_gray = cv2.cvtColor(cv2.resize(f1, (320, 180)), cv2.COLOR_BGR2GRAY)
-    ok, bbox, label = det._detect_cephalopod_or_salience(f2, prev_gray)
+    ok, bbox, label = det._detect_cryptic_reef_organism(f2, prev_gray)
     assert ok is True
     assert label == "cephalopod_or_cuttlefish"
     assert bbox[2] > 200
@@ -194,3 +194,12 @@ def test_flatbed_album_multi_print_splitter():
     cv2.rectangle(page, (520, 60), (920, 360), (110, 95, 85), -1)
     crops = PhotoService.split_album_page(page)
     assert len(crops) == 2
+
+def test_marine_active_learning_and_trainer(tmp_path):
+    from services.marine_trainer_service import MarineTrainerService
+    ds = str(tmp_path / "marine_dataset")
+    trainer = MarineTrainerService(dataset_dir=ds, specialist_weights=str(tmp_path / "marine.pt"))
+    yaml_file = trainer.write_dataset_yaml()
+    assert os.path.exists(yaml_file)
+    assert "stonefish" in open(yaml_file, encoding="utf-8").read()
+    assert "nudibranch" in open(yaml_file, encoding="utf-8").read()

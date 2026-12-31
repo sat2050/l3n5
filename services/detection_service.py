@@ -1,4 +1,5 @@
 import os
+import uuid
 import cv2
 import numpy as np
 from typing import List, Tuple, Optional
@@ -9,9 +10,11 @@ from services.logging_service import LoggingService
 
 class DetectionService:
     DEFAULT_MARINE_PROMPTS = [
-        "cuttlefish", "mating cuttlefish", "octopus", "squid",
-        "sea turtle", "manta ray", "stingray", "shark",
-        "nudibranch", "moray eel", "reef fish", "scuba diver"
+        "nudibranch", "seahorse", "pygmy seahorse", "cuttlefish",
+        "mating cuttlefish", "octopus", "squid", "shark", "reef shark",
+        "manta ray", "stingray", "stonefish", "scorpionfish", "frogfish",
+        "snapper", "pufferfish", "boxfish", "trevally", "moray eel",
+        "sea turtle", "small reef fish", "scuba diver"
     ]
 
     def __init__(
@@ -19,23 +22,43 @@ class DetectionService:
         model_path: str = "yolov8s-worldv2.pt",
         conf_threshold: float = 0.22,
         sample_fps: float = 3.0,
-        custom_prompts: Optional[List[str]] = None
+        custom_prompts: Optional[List[str]] = None,
+        specialist_model_path: Optional[str] = "marine_yolov8s.pt",
+        dataset_dir: str = "./marine_dataset",
+        harvest_samples: bool = True,
+        pseudo_label_conf: float = 0.72
     ):
         self.logger = LoggingService.get_logger("DetectionService")
         self.conf_threshold = conf_threshold
         self.sample_fps = sample_fps
         self.prompts = custom_prompts or self.DEFAULT_MARINE_PROMPTS
+        self.dataset_dir = dataset_dir
+        self.harvest_samples = harvest_samples
+        self.pseudo_label_conf = pseudo_label_conf
         self.is_world_model = False
+        self.specialist_model = None
 
         try:
             self.model = YOLO(model_path)
             if hasattr(self.model, "set_classes"):
                 self.model.set_classes(self.prompts)
                 self.is_world_model = True
-                self.logger.info(f"Loaded YOLO-World v2 with {len(self.prompts)} marine taxonomy prompts.")
+                self.logger.info(f"Loaded YOLO-World v2 with {len(self.prompts)} reef/macro prompts.")
         except Exception as e:
             self.logger.warning(f"YOLO-World load fallback ({e}); loading yolov8s.pt.")
             self.model = YOLO("yolov8s.pt")
+
+        if specialist_model_path and os.path.exists(specialist_model_path):
+            try:
+                self.specialist_model = YOLO(specialist_model_path)
+                self.logger.info(f"Loaded fine-tuned marine specialist model: {specialist_model_path}")
+            except Exception as e:
+                self.logger.warning(f"Could not load specialist model '{specialist_model_path}': {e}")
+
+        if self.harvest_samples:
+            os.makedirs(os.path.join(self.dataset_dir, "images", "train"), exist_ok=True)
+            os.makedirs(os.path.join(self.dataset_dir, "labels", "train"), exist_ok=True)
+            os.makedirs(os.path.join(self.dataset_dir, "review_queue"), exist_ok=True)
 
     @staticmethod
     def _fmt_ts(seconds: float) -> str:
@@ -43,7 +66,35 @@ class DetectionService:
         mins, secs = divmod(rem, 60)
         return f"{int(hrs):02d}:{int(mins):02d}:{secs:06.3f}"
 
-    def _detect_cephalopod_or_salience(
+    def _harvest_training_sample(
+        self,
+        frame: np.ndarray,
+        boxes_with_cls: List[Tuple[int, Tuple[int, int, int, int], float]],
+        is_uncertain: bool = False
+    ) -> None:
+        if not self.harvest_samples or not boxes_with_cls:
+            return
+        h, w = frame.shape[:2]
+        uid = uuid.uuid4().hex[:12]
+        if is_uncertain:
+            img_path = os.path.join(self.dataset_dir, "review_queue", f"camo_{uid}.jpg")
+            lbl_path = os.path.join(self.dataset_dir, "review_queue", f"camo_{uid}.txt")
+        else:
+            img_path = os.path.join(self.dataset_dir, "images", "train", f"auto_{uid}.jpg")
+            lbl_path = os.path.join(self.dataset_dir, "labels", "train", f"auto_{uid}.txt")
+
+        cv2.imwrite(img_path, frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        lines = []
+        for cid, (x1, y1, x2, y2), _ in boxes_with_cls:
+            cx = ((x1 + x2) / 2.0) / w
+            cy = ((y1 + y2) / 2.0) / h
+            bw = (x2 - x1) / w
+            bh = (y2 - y1) / h
+            lines.append(f"{cid} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}")
+        with open(lbl_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def _detect_cryptic_reef_organism(
         self,
         frame: np.ndarray,
         prev_gray: Optional[np.ndarray] = None
@@ -61,7 +112,7 @@ class DetectionService:
         motion_mask = np.zeros_like(gray)
         if prev_gray is not None and prev_gray.shape == gray.shape:
             diff = cv2.absdiff(gray, prev_gray)
-            _, motion_mask = cv2.threshold(diff, 18, 255, cv2.THRESH_BINARY)
+            _, motion_mask = cv2.threshold(diff, 16, 255, cv2.THRESH_BINARY)
             motion_mask = cv2.dilate(motion_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
 
         combined = cv2.bitwise_or(color_mask, cv2.bitwise_and(texture_mask, motion_mask))
@@ -69,7 +120,7 @@ class DetectionService:
             combined = cv2.bitwise_or(color_mask, texture_mask)
 
         combined = cv2.morphologyEx(
-            combined, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            combined, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         )
         contours, _ = cv2.findContours(combined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours:
@@ -77,11 +128,18 @@ class DetectionService:
 
         largest = max(contours, key=cv2.contourArea)
         area_ratio = cv2.contourArea(largest) / (320.0 * 180.0)
-        if 0.015 <= area_ratio <= 0.85:
+
+        if 0.005 <= area_ratio <= 0.85:
             x, y, bw, bh = cv2.boundingRect(largest)
             bbox = (int(x * w / 320.0), int(y * h / 180.0), int(bw * w / 320.0), int(bh * h / 180.0))
             roi_gray = gray[y:y + bh, x:x + bw]
-            label = "cephalopod_or_cuttlefish" if (roi_gray.size > 0 and float(np.std(roi_gray)) > 48.0) else "reef_subject"
+            roi_sat = hsv[y:y + bh, x:x + bw, 1]
+            if area_ratio < 0.03 and roi_sat.size > 0 and float(np.mean(roi_sat)) > 95.0:
+                label = "macro_nudibranch_or_reef"
+            elif roi_gray.size > 0 and float(np.std(roi_gray)) > 48.0:
+                label = "cephalopod_or_cuttlefish"
+            else:
+                label = "cryptic_reef_organism"
             return True, bbox, label
         return False, (0, 0, 0, 0), ""
 
@@ -103,10 +161,12 @@ class DetectionService:
                 continue
             fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 3840
             dur = total_frames / fps
             step = max(1, int(round(fps / self.sample_fps)))
             hits = []
             prev_small_gray = None
+            harvested_this_video = 0
 
             for fidx in range(0, total_frames, step):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, fidx)
@@ -116,8 +176,8 @@ class DetectionService:
                 ts = fidx / fps
                 curr_small_gray = cv2.cvtColor(cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY)
 
-                # Merge overlapping boxes (e.g., two mating cuttlefish side-by-side) into one pair bounding box
                 pair_boxes = []
+                high_conf_boxes = []
                 best_conf = 0.0
                 best_lbl = "marine_life"
 
@@ -134,9 +194,29 @@ class DetectionService:
                             continue
                         x1, y1, x2, y2 = map(int, b.xyxy[0])
                         pair_boxes.append((x1, y1, x2, y2))
+                        if conf >= self.pseudo_label_conf and cid < len(self.prompts):
+                            high_conf_boxes.append((cid, (x1, y1, x2, y2), conf))
                         if conf > best_conf:
                             best_conf = conf
                             best_lbl = lbl_name.replace(" ", "_")
+
+                if self.specialist_model is not None:
+                    for r in self.specialist_model.predict(frame, imgsz=640, conf=self.conf_threshold, verbose=False):
+                        for b in r.boxes:
+                            cid = int(b.cls[0])
+                            conf = float(b.conf[0])
+                            lbl_name = r.names.get(cid, "reef_organism")
+                            x1, y1, x2, y2 = map(int, b.xyxy[0])
+                            pair_boxes.append((x1, y1, x2, y2))
+                            if conf >= self.pseudo_label_conf:
+                                high_conf_boxes.append((cid, (x1, y1, x2, y2), conf))
+                            if conf * 1.15 > best_conf:
+                                best_conf = conf * 1.15
+                                best_lbl = lbl_name.replace(" ", "_")
+
+                if high_conf_boxes and harvested_this_video < 12 and (fidx % (step * 6) == 0):
+                    self._harvest_training_sample(frame, high_conf_boxes, is_uncertain=False)
+                    harvested_this_video += 1
 
                 if pair_boxes:
                     ux1 = min(b[0] for b in pair_boxes)
@@ -147,9 +227,13 @@ class DetectionService:
                         best_lbl = "mating_cuttlefish"
                     hits.append((ts, (ux1, uy1, ux2 - ux1, uy2 - uy1), best_lbl))
                 else:
-                    ok, sbox, slbl = self._detect_cephalopod_or_salience(frame, prev_small_gray)
+                    ok, sbox, slbl = self._detect_cryptic_reef_organism(frame, prev_small_gray)
                     if ok:
                         hits.append((ts, sbox, slbl))
+                        if harvested_this_video < 8 and (fidx % (step * 8) == 0):
+                            bx, by, bw, bh = sbox
+                            self._harvest_training_sample(frame, [(0, (bx, by, bx + bw, by + bh), 0.5)], is_uncertain=True)
+                            harvested_this_video += 1
 
                 prev_small_gray = curr_small_gray
 
@@ -163,7 +247,7 @@ class DetectionService:
             for ts, bx, lb in hits[1:]:
                 if ts - e0 <= merge_gap_sec:
                     e0 = ts
-                    if lb not in ("reef_subject", "marine_life"):
+                    if lb not in ("reef_subject", "marine_life", "cryptic_reef_organism"):
                         l0 = lb
                 else:
                     segs.append((s0, e0, b0, l0))
@@ -173,12 +257,11 @@ class DetectionService:
             parent_tag = os.path.basename(os.path.dirname(os.path.abspath(vpath)))
             stem = os.path.splitext(os.path.basename(vpath))[0]
             cnt = 1
-            frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 3840
             for st, en, bx, lb in segs:
-                ps, pe = max(0.0, st - pad_sec), min(dur, en + pad_sec)
+                ps = max(0.0, st - pad_sec)
+                pe = min(dur, en + pad_sec)
                 if pe - ps < min_clip_sec:
                     continue
-                # Pair-aware zoom: avoid over-cropping wide mating pairs
                 zoom = 1.0 if (bx[2] > frame_w * 0.42) else 1.12
                 all_jobs.append(ClipJob(
                     id=f"{parent_tag}_{stem}_auto{cnt:02d}",

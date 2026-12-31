@@ -12,6 +12,7 @@ from services.logging_service import LoggingService
 from services.hardware_service import HardwareService
 from services.preflight_service import PreflightService
 from services.detection_service import DetectionService
+from services.marine_trainer_service import MarineTrainerService
 from services.photo_service import PhotoService
 from services.media_service import MediaService
 from services.color_service import ColorService
@@ -124,6 +125,7 @@ def _worker(
 def main() -> None:
     p = argparse.ArgumentParser(description="L3N5_z0s0 Autonomous Media Studio")
     p.add_argument("--autonomous", action="store_true", help="Scan videos & photos -> render -> catalog")
+    p.add_argument("--train-marine", action="store_true", help="Fine-tune marine_yolov8s.pt on harvested dive footage")
     p.add_argument("--gallery", action="store_true", help="Build and open visual HTML gallery")
     p.add_argument("--search", type=str, help="Search across people, year, place, species, lens")
     p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [angle]")
@@ -175,15 +177,33 @@ def main() -> None:
             webbrowser.open(Path(out_html).as_uri())
             return
 
+        if args.train_marine:
+            det_cfg = ai_cfg.get("detection", {})
+            al_cfg = ai_cfg.get("active_learning", {})
+            trainer = MarineTrainerService(
+                dataset_dir=al_cfg.get("dataset_dir", "./marine_dataset"),
+                specialist_weights=det_cfg.get("marine_yolo_model", "marine_yolov8s.pt"),
+                base_weights=det_cfg.get("general_yolo_model", "yolov8s.pt"),
+                class_names=det_cfg.get("marine_prompts")
+            )
+            trainer.train_and_promote(epochs=al_cfg.get("train_epochs", 25), imgsz=al_cfg.get("imgsz", 640))
+            return
+
         if args.autonomous:
             gt, gm, ram = HardwareService.detect_system_specs()
             settings.gpu_type, settings.gpu_model, settings.ram_gb = gt, gm, ram
 
             det_cfg = ai_cfg.get("detection", {})
+            al_cfg = ai_cfg.get("active_learning", {})
             det = DetectionService(
-                det_cfg.get("general_yolo_model", "yolov8n.pt"),
-                det_cfg.get("confidence_threshold", 0.30),
-                det_cfg.get("video_sample_fps", 3.0)
+                model_path=det_cfg.get("yolo_world_model", "yolov8s-worldv2.pt"),
+                conf_threshold=det_cfg.get("confidence_threshold", 0.22),
+                sample_fps=det_cfg.get("video_sample_fps", 3.0),
+                custom_prompts=det_cfg.get("marine_prompts"),
+                specialist_model_path=det_cfg.get("marine_yolo_model", "marine_yolov8s.pt"),
+                dataset_dir=al_cfg.get("dataset_dir", "./marine_dataset"),
+                harvest_samples=al_cfg.get("enabled", True),
+                pseudo_label_conf=al_cfg.get("pseudo_label_conf", 0.72)
             )
             jobs, empty_vids = det.scan_directory(
                 args.dir,
@@ -249,7 +269,19 @@ def main() -> None:
                         settings.music_volume
                     )
 
-            if args.purge_raw or args.dry_run:
+    
+            al_cfg = ai_cfg.get("active_learning", {})
+            if al_cfg.get("enabled", True):
+                trainer = MarineTrainerService(
+                    dataset_dir=al_cfg.get("dataset_dir", "./marine_dataset"),
+                    specialist_weights=det_cfg.get("marine_yolo_model", "marine_yolov8s.pt"),
+                    base_weights=det_cfg.get("general_yolo_model", "yolov8s.pt"),
+                    class_names=det_cfg.get("marine_prompts")
+                )
+                if trainer.count_training_samples() >= al_cfg.get("auto_retrain_threshold", 60):
+                    trainer.train_and_promote(epochs=al_cfg.get("train_epochs", 25), imgsz=al_cfg.get("imgsz", 640))
+
+        if args.purge_raw or args.dry_run:
                 cleaner = CleanupService(settings.output_dir, settings.use_recycle_bin)
                 if args.dry_run:
                     cleaner.build_rejected_preview_html(empty_vids + purge_photos)
