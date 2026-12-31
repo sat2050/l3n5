@@ -218,3 +218,13 @@ def test_studio_ui_metadata_update(tmp_path):
     hits = cat.search(query="mating_cuttlefish")
     assert len(hits) == 1
     assert "hero_shot" in hits[0]["tags"]
+
+def test_dump_editor_list_files(tmp_path):
+    from services.dump_editor_service import DumpEditorService
+    (tmp_path / "GX01001.MP4").write_bytes(b"vid")
+    (tmp_path / "IMG_001.JPG").write_bytes(b"pic")
+    editor = DumpEditorService(dump_dir=str(tmp_path), output_dir=str(tmp_path / "out"), db_path=str(tmp_path / "d.db"))
+    items = editor.list_dump_files()
+    assert len(items) == 2
+    assert items[0]["type"] == "video"
+    assert items[1]["type"] == "photo"

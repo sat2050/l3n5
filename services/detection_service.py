@@ -20,12 +20,12 @@ class DetectionService:
     def __init__(
         self,
         model_path: str = "yolov8s-worldv2.pt",
-        conf_threshold: float = 0.22,
+        conf_threshold: float = 0.32,
         sample_fps: float = 3.0,
         custom_prompts: Optional[List[str]] = None,
         specialist_model_path: Optional[str] = "marine_yolov8s.pt",
         dataset_dir: str = "./marine_dataset",
-        harvest_samples: bool = True,
+        harvest_samples: bool = False,
         pseudo_label_conf: float = 0.72
     ):
         self.logger = LoggingService.get_logger("DetectionService")
@@ -177,6 +177,7 @@ class DetectionService:
                 curr_small_gray = cv2.cvtColor(cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY)
 
                 pair_boxes = []
+                labeled_boxes = []
                 high_conf_boxes = []
                 best_conf = 0.0
                 best_lbl = "marine_life"
@@ -219,13 +220,26 @@ class DetectionService:
                     harvested_this_video += 1
 
                 if pair_boxes:
-                    ux1 = min(b[0] for b in pair_boxes)
-                    uy1 = min(b[1] for b in pair_boxes)
-                    ux2 = max(b[2] for b in pair_boxes)
-                    uy2 = max(b[3] for b in pair_boxes)
-                    if len(pair_boxes) >= 2 and "cuttlefish" in best_lbl:
-                        best_lbl = "mating_cuttlefish"
-                    hits.append((ts, (ux1, uy1, ux2 - ux1, uy2 - uy1), best_lbl))
+                    # Focus on the marine organism rather than merging with a nearby scuba diver
+                    organism_boxes = [
+                        (ox1, oy1, ox2, oy2, lbl, cf)
+                        for (ox1, oy1, ox2, oy2, lbl, cf) in labeled_boxes
+                        if lbl not in ("scuba_diver", "diver", "human")
+                    ]
+                    target_list = organism_boxes if organism_boxes else labeled_boxes
+                    hero = max(target_list, key=lambda x: x[5])
+                    hx1, hy1, hx2, hy2, h_lbl, h_cf = hero
+
+                    # Only merge boxes if multiple cuttlefish are present
+                    cf_boxes = [b for b in organism_boxes if "cuttlefish" in b[4]]
+                    if len(cf_boxes) >= 2:
+                        hx1 = min(b[0] for b in cf_boxes)
+                        hy1 = min(b[1] for b in cf_boxes)
+                        hx2 = max(b[2] for b in cf_boxes)
+                        hy2 = max(b[3] for b in cf_boxes)
+                        h_lbl = "mating_cuttlefish"
+
+                    hits.append((ts, (hx1, hy1, hx2 - hx1, hy2 - hy1), h_lbl, h_cf))
                 else:
                     ok, sbox, slbl = self._detect_cryptic_reef_organism(frame, prev_small_gray)
                     if ok:
@@ -243,21 +257,29 @@ class DetectionService:
                 continue
 
             segs = []
-            s0, e0, b0, l0 = hits[0][0], hits[0][0], hits[0][1], hits[0][2]
-            for ts, bx, lb in hits[1:]:
-                if ts - e0 <= merge_gap_sec:
-                    e0 = ts
-                    if lb not in ("reef_subject", "marine_life", "cryptic_reef_organism"):
-                        l0 = lb
+            cur_group = [hits[0]]
+            for item in hits[1:]:
+                if item[0] - cur_group[-1][0] <= merge_gap_sec:
+                    cur_group.append(item)
                 else:
-                    segs.append((s0, e0, b0, l0))
-                    s0, e0, b0, l0 = ts, ts, bx, lb
-            segs.append((s0, e0, b0, l0))
+                    segs.append(cur_group)
+                    cur_group = [item]
+            segs.append(cur_group)
+
+            voted_segs = []
+            for grp in segs:
+                votes = {}
+                for _, _, lb, cf in grp:
+                    weight = cf * (0.4 if lb in ("reef_subject", "marine_life", "cryptic_reef_organism") else 1.0)
+                    votes[lb] = votes.get(lb, 0.0) + weight
+                best_clip_lbl = max(votes.items(), key=lambda kv: kv[1])[0]
+                mid_box = grp[len(grp) // 2][1]
+                voted_segs.append((grp[0][0], grp[-1][0], mid_box, best_clip_lbl))
 
             parent_tag = os.path.basename(os.path.dirname(os.path.abspath(vpath)))
             stem = os.path.splitext(os.path.basename(vpath))[0]
             cnt = 1
-            for st, en, bx, lb in segs:
+            for st, en, bx, lb in voted_segs:
                 ps = max(0.0, st - pad_sec)
                 pe = min(dur, en + pad_sec)
                 if pe - ps < min_clip_sec:

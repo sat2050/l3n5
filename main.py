@@ -26,6 +26,7 @@ from services.metadata_service import MetadataService
 from services.catalog_service import CatalogService
 from services.cleanup_service import CleanupService
 from services.studio_ui_service import StudioUIService
+from services.dump_editor_service import DumpEditorService
 
 def _apply_magenta_tint(frame: np.ndarray, tint: int) -> np.ndarray:
     if tint <= 0:
@@ -160,7 +161,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description="L3N5_z0s0 Autonomous Media Studio")
     p.add_argument("--autonomous", action="store_true", help="Scan videos & photos -> extract quality clips -> catalog")
     p.add_argument("--train-marine", action="store_true", help="Fine-tune marine_yolov8s.pt on harvested dive footage")
-    p.add_argument("--ui", action="store_true", help="Launch interactive local Studio Viewer, Tagger & Trimmer")
+    p.add_argument("--ui", action="store_true", help="Launch Catalog Studio Viewer, Tagger & Trimmer")
+    p.add_argument("--dump-editor", action="store_true", help="Launch Raw Camera Dump NLE Triage & Multi-Cut Studio")
     p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--search", type=str, help="Search across people, year, place, species, lens")
     p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [era/angle]")
@@ -218,6 +220,10 @@ def main() -> None:
             print(f"Found {len(hits)} catalog item(s):")
             for h in hits:
                 print(f"  [{h['clip_id']}] {h['media_type'].upper()} | Species: {h['detected_label']} | Site: {h['dive_site']} ({h['capture_year']}) | Tags: {h['tags']}")
+            return
+
+        if args.dump_editor:
+            DumpEditorService(args.dir, settings.output_dir, settings.db_path, settings.dive_site).serve()
             return
 
         if args.ui:

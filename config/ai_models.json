@@ -28,7 +28,7 @@
       "scuba diver"
     ],
     "video_sample_fps": 3.0,
-    "confidence_threshold": 0.22,
+    "confidence_threshold": 0.32,
     "min_clip_sec": 2.5,
     "merge_gap_sec": 2.5,
     "pad_sec": 1.5
