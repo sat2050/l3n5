@@ -179,3 +179,18 @@ def test_catalog_search_and_rejected_preview(tmp_path):
         [str(bad)], str(tmp_path / "rejected.html")
     )
     assert os.path.exists(rej_html)
+
+def test_seathru_linear_float32_and_16bit_raw():
+    # Verify 16-bit linear Sea-thru restoration preserves dynamic range and boosts depleted red
+    img16 = np.full((180, 320, 3), (42000, 34000, 8000), dtype=np.uint16)
+    cs = ColorService(use_depth_anything=False)
+    out16 = cs.grade_frame(img16, ColorConfig(auto_depth=False, red_boost=0.85))
+    assert out16.dtype == np.uint16
+    assert float(out16[:, :, 2].mean()) > float(img16[:, :, 2].mean())
+
+def test_flatbed_album_multi_print_splitter():
+    page = np.full((800, 1000, 3), 252, dtype=np.uint8)
+    cv2.rectangle(page, (60, 60), (440, 360), (90, 110, 130), -1)
+    cv2.rectangle(page, (520, 60), (920, 360), (110, 95, 85), -1)
+    crops = PhotoService.split_album_page(page)
+    assert len(crops) == 2

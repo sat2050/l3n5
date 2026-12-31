@@ -60,8 +60,8 @@ class EyeEnhanceService:
                 continue
             p_luma, o_luma = float(np.mean(p_patch)), float(np.mean(o_patch))
             diff = o_luma - p_luma
-            if p_luma < 115 and diff > 10.0:
-                score = diff + (115.0 - p_luma) * 0.3
+            if p_luma < 125 and diff > 7.5:
+                score = diff + (125.0 - p_luma) * 0.3
                 if score > best_score:
                     best_score = score
                     best_eye = (bx + int(cx / scale), by + int(cy / scale), max(4, int(r / scale)))

@@ -41,7 +41,8 @@ def _worker(
     eye = EyeEnhanceService(settings.enhance_eyes, settings.eye_sharpen_strength)
     face = FaceService(settings.db_path) if job.detected_label in ('diver', 'human') else None
 
-    temp = media.trim_lossless(job.source_file, job.start_time, job.end_time, job.id)
+    raw_cut = media.trim_lossless(job.source_file, job.start_time, job.end_time, job.id)
+    temp = TrackingService.stabilize_clip_file(raw_cut, job.source_file)
     final_out = os.path.join(settings.output_dir, f"{job.id}_final.mp4")
     thumb_out = os.path.join(settings.output_dir, f"{job.id}_thumb.jpg")
 
@@ -84,8 +85,9 @@ def _worker(
     pipe.stdin.close()
     pipe.wait()
     cap.release()
-    if os.path.exists(temp):
-        os.remove(temp)
+    for f_tmp in {raw_cut, temp}:
+        if os.path.exists(f_tmp):
+            os.remove(f_tmp)
 
     meta = MetadataService.extract_video_metadata(job.source_file)
     site = (

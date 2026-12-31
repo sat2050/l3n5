@@ -84,8 +84,13 @@ class PhotoService:
                 if rawpy is None:
                     return None
                 with rawpy.imread(fpath) as raw:
-                    rgb = raw.postprocess(use_camera_wb=True, output_bps=8)
-                return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                    rgb16 = raw.postprocess(
+                        use_camera_wb=True,
+                        output_bps=16,
+                        demosaic_algorithm=rawpy.DemosaicAlgorithm.AHD,
+                        highlight_mode=rawpy.HighlightMode.Blend
+                    )
+                return cv2.cvtColor(rgb16, cv2.COLOR_RGB2BGR)
             elif ext in self.HEIF_EXTS:
                 return cv2.cvtColor(np.array(Image.open(fpath).convert("RGB")), cv2.COLOR_RGB2BGR)
             img = cv2.imread(fpath, cv2.IMREAD_COLOR)
@@ -261,6 +266,8 @@ class PhotoService:
                 rb = round(float(np.clip(0.12 + d * 0.45, 0.12, 0.55)), 3)
                 cl = round(float(np.clip(1.5 + d * 1.5, 1.5, 3.0)), 2)
                 graded = self.color.grade_frame(c.bgr, ColorConfig(True, rb, 1.12, cl))
+                if graded.dtype == np.uint16:
+                    graded = (graded / 257).astype(np.uint8)
             else:
                 rb, cl = 0.0, 1.5
                 if c.is_astro:
@@ -299,3 +306,18 @@ class PhotoService:
             kept.extend(c.paths)
 
         return records, kept, purge
+
+    @staticmethod
+    def split_album_page(bgr: np.ndarray, min_area_ratio: float = 0.06) -> List[np.ndarray]:
+        h, w = bgr.shape[:2]
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        # Detect non-white paper prints on a bright scanner lid
+        _, mask = cv2.threshold(gray, 238, 255, cv2.THRESH_BINARY_INV)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (15, 15)))
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        crops = []
+        for cnt in sorted(contours, key=lambda c: (cv2.boundingRect(c)[1] // 100, cv2.boundingRect(c)[0])):
+            x, y, bw, bh = cv2.boundingRect(cnt)
+            if (bw * bh) >= (w * h * min_area_ratio) and (bw * bh) <= (w * h * 0.90):
+                crops.append(bgr[y:y + bh, x:x + bw])
+        return crops if len(crops) >= 2 else [bgr]

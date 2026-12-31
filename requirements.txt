@@ -1,6 +1,8 @@
 opencv-contrib-python
 numpy
 ultralytics
+transformers
+huggingface_hub
 insightface
 onnxruntime-gpu
 rawpy

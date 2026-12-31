@@ -1,12 +1,33 @@
 {
   "detection": {
+    "yolo_world_model": "yolov8s-worldv2.pt",
     "general_yolo_model": "yolov8s.pt",
     "marine_yolo_model": "marine_yolov8s.pt",
+    "marine_prompts": [
+      "cuttlefish",
+      "mating cuttlefish",
+      "octopus",
+      "squid",
+      "sea turtle",
+      "manta ray",
+      "stingray",
+      "shark",
+      "nudibranch",
+      "moray eel",
+      "reef fish",
+      "scuba diver"
+    ],
     "video_sample_fps": 3.0,
-    "confidence_threshold": 0.30,
-    "min_clip_sec": 3.0,
+    "confidence_threshold": 0.22,
+    "min_clip_sec": 2.5,
     "merge_gap_sec": 2.5,
     "pad_sec": 1.5
+  },
+  "color_physics": {
+    "use_depth_anything": true,
+    "depth_model_id": "depth-anything/Depth-Anything-V2-Small-hf",
+    "backscatter_percentile": 1.5,
+    "aces_filmic_tonemap": true
   },
   "photo_quality": {
     "global_blur_threshold": 110.0,
@@ -15,9 +36,9 @@
     "burst_hamming_threshold": 8
   },
   "tracking": {
-    "crop_zoom": 1.15,
+    "crop_zoom": 1.12,
     "rule_of_thirds": true,
-    "yolo_reacquire_interval": 15
+    "vidstab_smoothing": 30
   },
   "eye_enhancement": {
     "enabled": true,
@@ -27,8 +48,8 @@
   },
   "face_recognition": {
     "auto_enroll": true,
-    "cosine_threshold": 0.38,
-    "min_face_px": 48,
+    "cosine_threshold": 0.36,
+    "min_face_px": 36,
     "model_cache_dir": "./models_cache"
   }
 }
