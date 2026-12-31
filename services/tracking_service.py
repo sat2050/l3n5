@@ -41,7 +41,7 @@ class TrackingService:
     def stabilize_clip_file(
         raw_clip_path: str,
         raw_source_with_gyro: Optional[str] = None,
-        smoothing: int = 30
+        smoothing: int = 45
     ) -> str:
         logger = LoggingService.get_logger("TrackingService")
         base, _ = os.path.splitext(raw_clip_path)
@@ -66,7 +66,7 @@ class TrackingService:
             p1 = subprocess.run(
                 [
                     "ffmpeg", "-y", "-i", raw_clip_path,
-                    "-vf", f"vidstabdetect=shakiness=8:accuracy=15:result={trf_file.replace(chr(92), '/')}",
+                    "-vf", f"vidstabdetect=shakiness=10:accuracy=15:stepsize=4:result={trf_file.replace(chr(92), '/')}",
                     "-f", "null", "-"
                 ],
                 capture_output=True, text=True
@@ -75,7 +75,7 @@ class TrackingService:
                 p2 = subprocess.run(
                     [
                         "ffmpeg", "-y", "-i", raw_clip_path,
-                        "-vf", f"vidstabtransform=input={trf_file.replace(chr(92), '/')}:smoothing={smoothing}:optzoom=2:interpol=bicubic",
+                        "-vf", f"vidstabtransform=input={trf_file.replace(chr(92), '/')}:smoothing={smoothing}:maxshift=65:maxangle=0.14:optzoom=2:interpol=bicubic",
                         "-c:v", "libx264", "-crf", "14", "-preset", "ultrafast",
                         "-c:a", "copy", stab_out
                     ],
@@ -119,11 +119,11 @@ class TrackingService:
                 err_x = tx - self.smooth_cx
                 err_y = ty - self.smooth_cy
 
-                deadband = 24.0
+                deadband = 42.0
                 if abs(err_x) > deadband:
-                    self.smooth_cx += 0.025 * (err_x - np.sign(err_x) * deadband)
+                    self.smooth_cx += 0.015 * (err_x - np.sign(err_x) * deadband)
                 if abs(err_y) > deadband:
-                    self.smooth_cy += 0.025 * (err_y - np.sign(err_y) * deadband)
+                    self.smooth_cy += 0.015 * (err_y - np.sign(err_y) * deadband)
 
         if self.vertical_reel:
             crop_h = int(self.in_h / (self.config.crop_zoom if self.tracker else 1.0))

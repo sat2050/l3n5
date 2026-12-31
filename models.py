@@ -25,6 +25,9 @@ class PipelineSettings:
     max_workers: int = 2
     use_cuda_decode: bool = True
     denoise_audio: bool = True
+    bypass_tracking: bool = True
+    color_mode: str = "raw"
+    magenta_tint: int = 8
     lens_correction: str = "none"
     lens_k1: Optional[float] = None
     enhance_eyes: bool = True

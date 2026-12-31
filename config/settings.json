@@ -15,11 +15,14 @@
     "use_cuda_decode": true
   },
   "video": {
-    "vertical_reel": true,
-    "widescreen_resolution":"3840x2160",
+    "vertical_reel": false,
+    "widescreen_resolution": "3840x2160",
     "vertical_resolution": "2160x3840",
     "fps": 60,
-    "denoise_audio": true
+    "denoise_audio": true,
+    "bypass_tracking": true,
+    "color_mode": "raw",
+    "magenta_tint": 8
   },
   "highlight_reel": {
     "enabled": true,

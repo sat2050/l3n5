@@ -6,6 +6,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Tuple
 import cv2
+import numpy as np
 from models import PipelineSettings, ClipJob, CatalogRecord
 from services.config_service import ConfigService
 from services.logging_service import LoggingService
@@ -117,7 +118,7 @@ def _worker(
         capture_year=meta.capture_year,
         capture_date=meta.capture_date,
         fps=fps,
-        tags=", ".join(people_found)
+        tags=", ".join([job.detected_label, f"{res[0]}x{res[1]}", f"red_boost:{cparams.red_boost}"] + people_found)
     )
     logger.info(f"[{job.id}] Rendered {fc} frames -> {final_out}")
     return job.id, final_out, rec
