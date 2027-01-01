@@ -148,6 +148,8 @@ const _origGetGrade = getGrade;
 getGrade = function() {
   const g = _origGetGrade();
   g.gamma = parseFloat(document.getElementById('gGamma')?.value || 0);
+      g.astro_wavelet = parseFloat(document.getElementById('astroWave')?.value || 0);
+      g.mineral_moon = parseFloat(document.getElementById('minMoon')?.value || 0);
   g.hsl = {
     blue: [0, parseFloat(document.getElementById('hslBlue')?.value || 0), 0],
     cyan: [0, parseFloat(document.getElementById('hslBlue')?.value || 0) * 0.7, 0],
@@ -182,3 +184,25 @@ document.addEventListener('keydown', e => {
   else if (e.key === '9') { setColorLabel('blue'); }
   else if (e.key.toLowerCase() === 'z') { toggleLoupe(); }
 });
+
+function resetAllControlsQuiet() {
+  ['gExp', 'gCon', 'gHi', 'gSh', 'gTemp', 'tint', 'gVib', 'gSat', 'pop', 'dehaze', 'denoise', 'bokeh', 'gVig', 'gHor', 'hslBlue', 'hslOrange', 'gGamma', 'astroWave', 'minMoon'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = 0;
+  });
+  if (document.getElementById('lut')) lut.value = 'none';
+  if (document.getElementById('rot')) rot.value = '0';
+  if (document.getElementById('aspect')) aspect.value = 'original';
+  if (document.getElementById('userPresets')) userPresets.value = '';
+}
+
+const _baseOpenIdx = openIdx;
+openIdx = function(i) {
+  resetAllControlsQuiet();
+  _baseOpenIdx(i);
+  const f = files[i];
+  if (!f) return;
+  const sc = f.sidecar || {};
+  if (sc.aspect && document.getElementById('aspect')) aspect.value = sc.aspect;
+  if (sc.rotate !== undefined && document.getElementById('rot')) rot.value = String(sc.rotate);
+};

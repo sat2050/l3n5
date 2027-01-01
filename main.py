@@ -177,13 +177,15 @@ def main() -> None:
     p.add_argument("--modules", type=str, default="", help="Comma-separated transform modules to enable")
     p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--trip-map", action="store_true", help="Generate and open interactive GPS Trip Map & Wildlife Checklist")
-        p.add_argument("--build-story", action="store_true", help="Assemble catalog videos & Ken Burns photos into story_sequence.mp4")
-        p.add_argument("--export-fcpxml", type=str, default="", help="Export catalog selects as FCPXML timeline for DaVinci Resolve / Premiere")
-        p.add_argument("--trip-book", action="store_true", help="Build and open offline HTML5 Expedition Logbook")
-        p.add_argument("--insights", action="store_true", help="Display Gear, Species, Location Analytics & On This Day memories")
-        p.add_argument("--hdr-merge", nargs="+", default=[], help="Merge bracketed exposure photos into HDR master")
-        p.add_argument("--focus-stack", nargs="+", default=[], help="Focus-stack macro burst photos into tack-sharp master")
-        p.add_argument("--stitch-pano", nargs="+", default=[], help="Stitch overlapping sequence photos into wide panorama")
+    p.add_argument("--build-story", action="store_true", help="Assemble catalog videos & Ken Burns photos into story_sequence.mp4")
+    p.add_argument("--export-fcpxml", type=str, default="", help="Export catalog selects as FCPXML timeline for DaVinci Resolve / Premiere")
+    p.add_argument("--trip-book", action="store_true", help="Build and open offline HTML5 Expedition Logbook")
+    p.add_argument("--insights", action="store_true", help="Display Gear, Species, Location Analytics & On This Day memories")
+    p.add_argument("--hdr-merge", nargs="+", default=[], help="Merge bracketed exposure photos into HDR master")
+    p.add_argument("--focus-stack", nargs="+", default=[], help="Focus-stack macro burst photos into tack-sharp master")
+    p.add_argument("--stitch-pano", nargs="+", default=[], help="Stitch overlapping sequence photos into wide panorama")
+    p.add_argument("--lucky-stack", nargs="+", default=[], help="AutoStakkert Lucky-Imaging stack + RegiStax wavelet sharpen on burst photos or 4K video")
+    p.add_argument("--astro-enhance", type=str, default="", help="Apply 150-600mm Wavelet + Deconvolution + Dispersion fix to a single Lunar/Planetary photo")
     p.add_argument("--search", type=str, help="Keyword search across catalog")
     p.add_argument("--semantic-search", type=str, help="Natural-language CLIP visual search (e.g. 'cuttlefish over coral')")
     p.add_argument("--beat-reel", action="store_true", help="Build a beat-synced highlight reel from catalog videos")
@@ -285,56 +287,91 @@ def main() -> None:
             return
 
         if args.build_story:
-                from services.timeline_service import TimelineService
-                rows = CatalogService(settings.db_path).search()
-                seq_items = [{"path": r["file_path"], "type": r["media_type"], "label": r["detected_label"], "site": r["dive_site"]} for r in rows[:20]]
-                out_s = TimelineService(settings.output_dir).assemble_story_sequence(seq_items)
-                print(f"Built multi-clip story sequence -> {out_s}")
+            from services.timeline_service import TimelineService
+            rows = CatalogService(settings.db_path).search()
+            seq_items = [{"path": r["file_path"], "type": r["media_type"], "label": r["detected_label"], "site": r["dive_site"]} for r in rows[:20]]
+            out_s = TimelineService(settings.output_dir).assemble_story_sequence(seq_items)
+            print(f"Built multi-clip story sequence -> {out_s}")
+            return
+
+        if args.trip_book:
+            from exporters.trip_book import ExpeditionLogbookExporter
+            book = ExpeditionLogbookExporter(settings.db_path, settings.output_dir).build_logbook()
+            print(f"Built Offline Expedition Logbook -> {book}")
+            webbrowser.open(Path(book).as_uri())
+            return
+
+        if args.insights:
+            from services.analytics_service import AnalyticsService
+            ins = AnalyticsService(settings.db_path).generate_insights()
+            print(f"\n=== L3N5_z0s0 Studio Insights ({ins['total_assets']} Assets | {ins['total_catalog_mb']} MB) ===")
+            print(f"Top Species: {ins['top_species']}")
+            print(f"Top Locations: {ins['top_sites']}")
+            print(f"Top Cameras: {ins['top_cameras']}")
+            print(f"On This Day Memories: {len(ins['on_this_day'])}")
+            return
+
+        if args.astro_enhance or args.lucky_stack:
+            from transforms.astrophotography import AstrophotographyEngine
+            os.makedirs(settings.output_dir, exist_ok=True)
+            def _load_any_astro_img(p_file: str):
+                if not os.path.exists(p_file):
+                    print(f"File not found: {p_file}")
+                    return None
+                im_bgr = cv2.imread(p_file)
+                if im_bgr is not None:
+                    return im_bgr
+                jpg = DumpEditorService._decode_photo_preview_jpeg(p_file)
+                return cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR) if jpg else None
+            if args.astro_enhance:
+                im = _load_any_astro_img(args.astro_enhance)
+                res = AstrophotographyEngine.enhance_lunar_or_planet(im, wavelet_strength=0.7, deconv_iters=6, mineral_color=0.45)
+                out = os.path.join(settings.output_dir, "astro_enhanced_master.jpg")
+            else:
+                frames = []
+                for p_in in args.lucky_stack:
+                    if p_in.lower().endswith((".mp4", ".mov")):
+                        cap = cv2.VideoCapture(p_in)
+                        while len(frames) < 120:
+                            ok, f_im = cap.read()
+                            if not ok:
+                                break
+                            frames.append(f_im)
+                        cap.release()
+                    else:
+                        frames.append(cv2.imread(p_in))
+                res = AstrophotographyEngine.lucky_imaging_stack(frames, keep_top_pct=0.25)
+                out = os.path.join(settings.output_dir, "astro_lucky_stack_master.jpg")
+            if res is not None:
+                cv2.imwrite(out, res, [cv2.IMWRITE_JPEG_QUALITY, 96])                    
+                print(f"Saved Astrophotography Master -> {out}")
                 return
 
-            if args.trip_book:
-                from exporters.trip_book import ExpeditionLogbookExporter
-                book = ExpeditionLogbookExporter(settings.db_path, settings.output_dir).build_logbook()
-                print(f"Built Offline Expedition Logbook -> {book}")
-                webbrowser.open(Path(book).as_uri())
-                return
+        if args.hdr_merge or args.focus_stack or args.stitch_pano:
+            from transforms.computational_photo import ComputationalPhotoEngine
+            os.makedirs(settings.output_dir, exist_ok=True)
+            if args.hdr_merge:
+                res = ComputationalPhotoEngine.merge_bracketed_hdr([cv2.imread(p) for p in args.hdr_merge])
+                out = os.path.join(settings.output_dir, "hdr_merged_master.jpg")
+            elif args.focus_stack:
+                res = ComputationalPhotoEngine.macro_focus_stack([cv2.imread(p) for p in args.focus_stack])
+                out = os.path.join(settings.output_dir, "focus_stacked_macro.jpg")
+            else:
+                res = ComputationalPhotoEngine.stitch_panorama([cv2.imread(p) for p in args.stitch_pano])
+                out = os.path.join(settings.output_dir, "stitched_panorama.jpg")
+            if res is not None:
+                cv2.imwrite(out, res, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                print(f"Saved computational master -> {out}")
+            return
 
-            if args.insights:
-                from services.analytics_service import AnalyticsService
-                ins = AnalyticsService(settings.db_path).generate_insights()
-                print(f"\n=== L3N5_z0s0 Studio Insights ({ins['total_assets']} Assets | {ins['total_catalog_mb']} MB) ===")
-                print(f"Top Species: {ins['top_species']}")
-                print(f"Top Locations: {ins['top_sites']}")
-                print(f"Top Cameras: {ins['top_cameras']}")
-                print(f"On This Day Memories: {len(ins['on_this_day'])}")
-                return
+        if args.export_fcpxml:
+            from exporters.delivery_profiles import DeliveryExporter
+            rows = CatalogService(settings.db_path).search()
+            xml_out = DeliveryExporter.export_fcpxml_timeline(rows, args.export_fcpxml)
+            print(f"Exported NLE FCPXML timeline -> {xml_out}")
+            return
 
-            if args.hdr_merge or args.focus_stack or args.stitch_pano:
-                import cv2
-                from transforms.computational_photo import ComputationalPhotoEngine
-                os.makedirs(settings.output_dir, exist_ok=True)
-                if args.hdr_merge:
-                    res = ComputationalPhotoEngine.merge_bracketed_hdr([cv2.imread(p) for p in args.hdr_merge])
-                    out = os.path.join(settings.output_dir, "hdr_merged_master.jpg")
-                elif args.focus_stack:
-                    res = ComputationalPhotoEngine.macro_focus_stack([cv2.imread(p) for p in args.focus_stack])
-                    out = os.path.join(settings.output_dir, "focus_stacked_macro.jpg")
-                else:
-                    res = ComputationalPhotoEngine.stitch_panorama([cv2.imread(p) for p in args.stitch_pano])
-                    out = os.path.join(settings.output_dir, "stitched_panorama.jpg")
-                if res is not None:
-                    cv2.imwrite(out, res, [cv2.IMWRITE_JPEG_QUALITY, 95])
-                    print(f"Saved computational master -> {out}")
-                return
-
-            if args.export_fcpxml:
-                from exporters.delivery_profiles import DeliveryExporter
-                rows = CatalogService(settings.db_path).search()
-                xml_out = DeliveryExporter.export_fcpxml_timeline(rows, args.export_fcpxml)
-                print(f"Exported NLE FCPXML timeline -> {xml_out}")
-                return
-
-            if args.trip_map:
+        if args.trip_map:
             map_html = WatchService(".", settings, ai_cfg).export_trip_map_and_checklist()
             webbrowser.open(Path(map_html).as_uri())
             return

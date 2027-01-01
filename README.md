@@ -12,6 +12,7 @@
   * **3×3 Bradford LMS Chromatic Adaptation** (Temp & Green/Magenta Tint) & **ASC CDL** (Slope/Offset/Power).
   * **ACES Filmic Tone Curve**, **Adobe Midtone Clarity**, **Frequency Separation Micro-Texture**, and **Dark-Channel Guided Underwater Dehaze**.
   * **8-Channel Targeted HSL Qualifiers**, **Lift/Gamma/Gain**, **Simulated `f/1.4` Saliency Bokeh**, **GoPro Fisheye Dewarp**, **Backscatter Spot Healing**, and **7 Cinema 3D LUT Presets** (`Coral Pop`, `Teal & Orange`, `Kodak 2383`, `Fuji Velvia 50`, `Bleach Bypass`, `B&W Silver`).
+* **Astrophotography Suite (`transforms/astrophotography.py`):** Tailored for 150-600mm telephoto lunar/planetary shots — 4-layer **RegiStax À Trous Wavelet Sharpening**, **Richardson-Lucy Diffraction Deconvolution**, **Sub-Pixel RGB Atmospheric Dispersion Alignment**, **Lunar Limb Chromatic Fringe Removal**, **Mineral Moon Color Pop**, and **AutoStakkert-style Lucky-Imaging Burst/Video Stacking**.
 * **Computational Photography (`transforms/computational_photo.py`):** Mertens Exposure-Bracketed HDR Merge, Laplacian Macro Focus Stacking, and OpenCV Panorama Stitching.
 * **Non-Destructive Pro NLE Dump Studio (`web/` & `services/sidecar_service.py`):** Browser-based studio (`http://127.0.0.1:8766`) with `.z0s0.json` sidecars, Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), Copy/Paste Grade, 5-star/color culling, `100%` Focus Loupe, Live RGB Parade Scope, and Raw-vs-Graded Split Wipe.
 * **PhotoCat Clutter Cleaner & EXIF Organizer (`services/photocat_service.py`):** Perceptual dHash burst-duplicate clustering, screenshot/blur/blank detection, and `YYYY/YYYY-MM_Site` EXIF batch renaming/resizing.
@@ -72,10 +73,12 @@ L3N5_z0s0/
 | **Export FCPXML Timeline (DaVinci Resolve / Premiere)** | `Z:\lens\Scripts\python.exe main.py --export-fcpxml "processed\selects.fcpxml"` |
 | **Gear, Species & "On This Day" Insights** | `Z:\lens\Scripts\python.exe main.py --insights` |
 
-### 4. Computational Photography (HDR, Focus Stack & Panorama)
+### 4. Astrophotography & Computational Photography
 
 | Workflow | Command |
 | :--- | :--- |
+| **Lunar / Planetary Wavelet + Deconvolution Master** | `Z:\\lens\\Scripts\\python.exe main.py --astro-enhance "C:\\temp\\media\\moon.jpg"` |
+| **Lucky-Imaging Burst or 4K Video Stacker (Top 25% Seeing)** | `Z:\\lens\\Scripts\\python.exe main.py --lucky-stack "C:\\temp\\media\\moon_video.mp4"` |
 | **Bracketed Exposure HDR Merge** | `Z:\lens\Scripts\python.exe main.py --hdr-merge shot_m2.jpg shot_0.jpg shot_p2.jpg` |
 | **Macro Focus Stacking** | `Z:\lens\Scripts\python.exe main.py --focus-stack macro_1.jpg macro_2.jpg macro_3.jpg` |
 | **Wide Panorama Stitcher** | `Z:\lens\Scripts\python.exe main.py --stitch-pano pano_1.jpg pano_2.jpg pano_3.jpg` |

@@ -194,6 +194,13 @@ class DumpEditorService:
         bgr = TransformService.level_horizon_crop(bgr, float((grade or {}).get("horizon", 0.0)))
         f_xy = tuple(map(float, focal.split(","))) if (focal and "," in focal) else None
         from transforms.hsl_curves import HSLCurvesEngine
+        from transforms.astrophotography import AstrophotographyEngine
+        if float(grade.get('astro_wavelet', 0.0)) > 0.01:
+            bgr = AstrophotographyEngine.enhance_lunar_or_planet(
+                bgr, wavelet_strength=float(grade.get('astro_wavelet', 0.6)),
+                deconv_iters=int(round(float(grade.get('astro_wavelet', 0.6)) * 8)),
+                mineral_color=float(grade.get('mineral_moon', 0.35))
+            )
         bgr = HSLCurvesEngine.apply_lift_gamma_gain(bgr, float(grade.get('lift', 0.0)), float(grade.get('gamma', 0.0)), float(grade.get('gain', 0.0)))
         bgr = HSLCurvesEngine.apply_8channel_hsl(bgr, grade.get('hsl', {}))
         return TransformService.full_color_grade(

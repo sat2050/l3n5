@@ -14,7 +14,7 @@ class DetectionService:
         "mating cuttlefish", "octopus", "squid", "shark", "reef shark",
         "manta ray", "stingray", "stonefish", "scorpionfish", "frogfish",
         "snapper", "pufferfish", "boxfish", "trevally", "moray eel",
-        "sea turtle", "small reef fish", "scuba diver"
+        "sea turtle", "moon", "crescent moon", "planet", "saturn", "jupiter", "nebula", "milky way", "small reef fish", "scuba diver"
     ]
 
     def __init__(

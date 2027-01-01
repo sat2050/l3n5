@@ -432,3 +432,14 @@ def test_phase3_computational_logbook_and_analytics(tmp_path):
     ins = AnalyticsService(db).generate_insights(today_mm_dd="01-01")
     assert ins["total_assets"] == 1
     assert len(ins["on_this_day"]) == 1
+
+def test_astrophotography_wavelets_and_lucky_stack():
+    from transforms.astrophotography import AstrophotographyEngine
+    sky = np.zeros((180, 240, 3), dtype=np.uint8)
+    cv2.circle(sky, (120, 90), 42, (210, 205, 195), -1)
+    cv2.circle(sky, (110, 82), 8, (140, 138, 130), -1)
+
+    enhanced = AstrophotographyEngine.enhance_lunar_or_planet(sky, wavelet_strength=0.6, deconv_iters=3, mineral_color=0.4)
+    stacked = AstrophotographyEngine.lucky_imaging_stack([sky, sky, sky], keep_top_pct=0.5)
+    assert enhanced.shape == sky.shape
+    assert stacked is not None and stacked.shape == sky.shape
