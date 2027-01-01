@@ -368,3 +368,28 @@ class TransformService:
             out = np.clip(out.astype(np.float32) * mask, 0.0, 255.0).astype(np.uint8)
 
         return out
+
+    @staticmethod
+    def level_horizon_crop(bgr: np.ndarray, angle_deg: float = 0.0) -> np.ndarray:
+        if abs(angle_deg) < 0.05:
+            return bgr
+        h, w = bgr.shape[:2]
+        rad = np.deg2rad(abs(angle_deg))
+        # Compute maximum inscribed axis-aligned rectangle after rotation to avoid black corners
+        cos_a, sin_a = np.cos(rad), np.sin(rad)
+        scale = (w * cos_a + h * sin_a) / float(w) if w >= h else (h * cos_a + w * sin_a) / float(h)
+        mat = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle_deg, scale)
+        return cv2.warpAffine(bgr, mat, (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT_101)
+
+    @staticmethod
+    def compute_rgb_histogram_data(bgr: np.ndarray) -> dict:
+        small = cv2.resize(bgr, (240, 135))
+        b_h = cv2.calcHist([small], [0], None, [64], [0, 256]).flatten()
+        g_h = cv2.calcHist([small], [1], None, [64], [0, 256]).flatten()
+        r_h = cv2.calcHist([small], [2], None, [64], [0, 256]).flatten()
+        peak = max(float(b_h.max()), float(g_h.max()), float(r_h.max()), 1.0)
+        return {
+            "r": [round(float(x) / peak, 3) for x in r_h],
+            "g": [round(float(x) / peak, 3) for x in g_h],
+            "b": [round(float(x) / peak, 3) for x in b_h]
+        }

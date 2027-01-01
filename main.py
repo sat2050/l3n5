@@ -174,6 +174,7 @@ def main() -> None:
     p.add_argument("--pop", type=float, default=0.0, help="Frequency-separation micro-texture strength (0.0 to 1.0)")
     p.add_argument("--clarity", type=float, default=0.0, help="Adobe midtone Clarity boost (-1.0 to 1.0)")
     p.add_argument("--lut", choices=["none", "uw_coral_pop", "teal_orange", "kodak_2383", "velvia_50", "bleach_bypass", "bw_silver"], default="none", help="3D Cinema LUT preset")
+        p.add_argument("--modules", type=str, default="", help="Comma-separated transform modules to enable")
     p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--trip-map", action="store_true", help="Generate and open interactive GPS Trip Map & Wildlife Checklist")
     p.add_argument("--search", type=str, help="Keyword search across catalog")

@@ -1,0 +1,19 @@
+{
+  "enabled_modules": [
+    "horizon",
+    "denoise",
+    "dehaze",
+    "white_balance",
+    "tone_exposure",
+    "clarity",
+    "bokeh",
+    "vibrance",
+    "lut",
+    "vignette"
+  ],
+  "export_targets": [
+    "catalog_master",
+    "mobile_9x16",
+    "trip_map"
+  ]
+}

@@ -336,3 +336,11 @@ def test_full_pro_color_grading_suite():
             vignette=0.3, lut_preset=preset, focal_xy=(0.5, 0.5)
         )
         assert out.shape == img.shape
+
+def test_modular_transform_pipeline_and_web_assets():
+    from transforms.registry import TransformPipeline
+    pipe = TransformPipeline(enabled_modules=["white_balance", "lut", "vignette"])
+    img = np.full((120, 160, 3), (100, 130, 80), dtype=np.uint8)
+    out = pipe.run(img, {"temp": 0.2, "tint": 0.3, "lut": "uw_coral_pop", "vignette": 0.2})
+    assert out.shape == img.shape
+    assert os.path.exists("web/dump_studio.html") and os.path.exists("web/dump_studio.css") and os.path.exists("web/dump_studio.js")

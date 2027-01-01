@@ -19,6 +19,7 @@ from services.metadata_service import MetadataService
 from services.catalog_service import CatalogService
 from services.logging_service import LoggingService
 from services.transform_service import TransformService
+from transforms.registry import TransformPipeline
 
 class DumpEditorService:
     def __init__(self, dump_dir: str = ".", output_dir: str = "./processed", db_path: str = "./z0s0_catalog.db", default_site: str = "Unknown Location", port: int = 8766):
@@ -187,6 +188,7 @@ class DumpEditorService:
     def _apply_grade_dict(self, bgr: np.ndarray, grade: dict, focal: str = "") -> np.ndarray:
         if not grade:
             return bgr
+        img = TransformService.level_horizon_crop(img, float((grade or {}).get("horizon", 0.0)))
         f_xy = tuple(map(float, focal.split(","))) if (focal and "," in focal) else None
         return TransformService.full_color_grade(
             bgr,
@@ -291,6 +293,7 @@ class DumpEditorService:
                 img = cv2.rotate(img, cv2.ROTATE_180)
             elif rotate == 270:
                 img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+            img = TransformService.level_horizon_crop(img, float((grade or {}).get("horizon", 0.0)))
             f_xy = tuple(map(float, focal.split(","))) if (focal and "," in focal) else None
             img = TransformService.smart_aspect_crop(img, aspect=aspect, focal_xy=f_xy)
             img = self._apply_grade_dict(img, grade or {}, focal)
@@ -403,10 +406,110 @@ class DumpEditorService:
         summary["html_report"] = os.path.abspath(html_out)
         return summary
 
+    def _get_browser_playable_video(self, fp: str) -> str:
+        try:
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt", "-of", "default=noprint_wrappers=1:nokey=1", fp],
+                capture_output=True, text=True, timeout=10
+            )
+            info = probe.stdout.lower()
+            # If already 8-bit H.264, stream original directly
+            if "h264" in info and "10le" not in info:
+                return fp
+
+            import hashlib
+            st = os.stat(fp)
+            key = hashlib.md5(f"{fp}_{st.st_size}_{st.st_mtime}".encode("utf-8")).hexdigest()[:12]
+            proxy_dir = os.path.join(self.output_dir, "_preview_proxies")
+            os.makedirs(proxy_dir, exist_ok=True)
+            proxy_mp4 = os.path.join(proxy_dir, f"proxy_{key}.mp4")
+            if os.path.exists(proxy_mp4) and os.path.getsize(proxy_mp4) > 1024:
+                return proxy_mp4
+
+            # Fast GPU NVENC 720p H.264 proxy for instant browser playback & scrubbing
+            cmd = [
+                "ffmpeg", "-y", "-v", "error", "-i", fp,
+                "-vf", "scale=-2:720", "-c:v", "h264_nvenc", "-preset", "p1", "-cq", "24",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                "-c:a", "aac", "-b:a", "128k", proxy_mp4
+            ]
+            res = subprocess.run(cmd, capture_output=True)
+            if res.returncode != 0 or not os.path.exists(proxy_mp4):
+                cmd[cmd.index("h264_nvenc")] = "libx264"
+                cmd[cmd.index("p1")] = "ultrafast"
+                subprocess.run(cmd, capture_output=True)
+            return proxy_mp4 if os.path.exists(proxy_mp4) else fp
+        except Exception:
+            return fp
+
+    def render_exact_graded_preview(self, fp: str, ftype: str, ts_sec: float, grade: dict, focal: str = "", horizon: float = 0.0) -> dict:
+        if not os.path.exists(fp):
+            return {"ok": False}
+        bgr = None
+        if ftype == "video":
+            cap = cv2.VideoCapture(fp)
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, ts_sec) * 1000.0)
+            ret, bgr = cap.read()
+            cap.release()
+        else:
+            jpg = self._decode_photo_preview_jpeg(fp)
+            if jpg:
+                bgr = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return {"ok": False}
+
+        h, w = bgr.shape[:2]
+        if w > 1280:
+            bgr = cv2.resize(bgr, (1280, int(h * 1280 / w)))
+        raw_small = bgr.copy()
+        leveled = TransformService.level_horizon_crop(bgr, angle_deg=horizon)
+        graded = self._apply_grade_dict(leveled, grade, focal)
+        hist = TransformService.compute_rgb_histogram_data(graded)
+
+        import base64
+        _, b_raw = cv2.imencode(".jpg", raw_small, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        _, b_grd = cv2.imencode(".jpg", graded, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        return {
+            "ok": True,
+            "raw_b64": base64.b64encode(b_raw.tobytes()).decode("ascii"),
+            "graded_b64": base64.b64encode(b_grd.tobytes()).decode("ascii"),
+            "hist": hist
+        }
+
+    def auto_find_video_cuts(self, fp: str) -> list:
+        if not os.path.exists(fp):
+            return []
+        from services.detection_service import DetectionService
+        det = DetectionService(conf_threshold=0.30, sample_fps=2.0, harvest_samples=False)
+        jobs, _ = det.scan_directory(os.path.dirname(fp), min_clip_sec=2.0, merge_gap_sec=2.5, pad_sec=1.0)
+        ap = os.path.abspath(fp)
+        cuts = []
+        for j in jobs:
+            if os.path.abspath(j.source_file) == ap:
+                p1 = [float(x) for x in j.start_time.split(":")]
+                p2 = [float(x) for x in j.end_time.split(":")]
+                s_sec = round(p1[0] * 3600 + p1[1] * 60 + p1[2], 1)
+                e_sec = round(p2[0] * 3600 + p2[1] * 60 + p2[2], 1)
+                cuts.append({"start": s_sec, "end": e_sec, "label": j.detected_label})
+        return cuts
+
+    def manage_user_presets(self, action: str, name: str = "", grade: Optional[dict] = None) -> dict:
+        pfile = os.path.join("config", "user_grade_presets.json")
+        os.makedirs("config", exist_ok=True)
+        presets = {}
+        if os.path.exists(pfile):
+            with open(pfile, "r", encoding="utf-8") as f:
+                presets = json.load(f)
+        if action == "save" and name.strip() and grade:
+            presets[name.strip()] = grade
+            with open(pfile, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(presets, f, indent=2)
+        return presets
+
     def _build_html(self) -> str:
-        h1 = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>L3N5_z0s0 Pro Dump Studio</title>\n<style>\n*{box-sizing:border-box}body{margin:0;background:#050e13;color:#e2f1f8;font-family:system-ui,sans-serif;display:flex;height:100vh;overflow:hidden}\n#side{width:365px;background:#091922;border-right:1px solid #1b4357;display:flex;flex-direction:column}\n.bar{padding:8px 10px;display:flex;gap:6px;border-bottom:1px solid #1b4357;flex-wrap:wrap}\n#list{flex:1;overflow-y:auto;padding:8px}\n.rowItem{padding:7px 9px;border-radius:7px;cursor:pointer;margin-bottom:5px;background:#0e2633;border:1px solid transparent;display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;gap:6px}\n.rowItem.active{border-color:#38bdf8;background:#143b4f}\n.badge{padding:2px 6px;border-radius:10px;font-size:0.68rem;font-weight:700}\n.b-hero{background:#065f46;color:#6ee7b7}.b-good{background:#1e40af;color:#bfdbfe}.b-reject{background:#7f1d1d;color:#fecaca}.b-unscanned{background:#1e3a5f;color:#93c5fd}\n#work{flex:1;display:flex;flex-direction:column;padding:14px;gap:10px;overflow-y:auto}\n#playerBox{background:#010508;border:1px solid #1b4357;border-radius:10px;display:flex;justify-content:center;align-items:center;height:50vh;position:relative;overflow:hidden;cursor:crosshair}\nvideo,img.view{max-width:100%;max-height:49vh;transition:filter 0.15s,transform 0.2s}\n#gridOverlay{position:absolute;inset:0;pointer-events:none;display:none;background-image:linear-gradient(to right,rgba(56,189,248,0.28) 1px,transparent 1px),linear-gradient(to bottom,rgba(56,189,248,0.28) 1px,transparent 1px);background-size:33.33% 33.33%}\n#focalDot{position:absolute;width:22px;height:22px;border:2px solid #f43f5e;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none;display:none;box-shadow:0 0 8px #f43f5e}\n.grid{background:#091922;border:1px solid #1b4357;border-radius:10px;padding:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px}\ninput,select{width:100%;padding:6px 8px;border-radius:6px;border:1px solid #1b4357;background:#050e13;color:#fff;font-size:0.82rem}\nlabel{font-size:0.72rem;color:#7dd3fc;display:block;margin-bottom:2px}\nbutton{padding:7px 10px;border-radius:7px;border:none;font-weight:600;cursor:pointer;background:#0284c7;color:#fff;font-size:0.78rem}\nbutton.sec{background:#1e3a5f}button.ok{background:#047857}button.bad{background:#991b1b}button.warn{background:#b45309}\n.segPill{background:#13384a;border:1px solid #38bdf8;padding:4px 9px;border-radius:14px;font-size:0.75rem;display:inline-flex;gap:7px;align-items:center;margin:2px}\n</style></head><body>\n<div id="side"><div class="bar" style="background:#040b0f;justify-content:space-between"><strong style="color:#38bdf8;font-size:0.78rem">Raw Dump NLE</strong><a href="http://127.0.0.1:8765" target="_blank" style="color:#7dd3fc;font-size:0.75rem;text-decoration:none">Catalog & Semantic Search -></a></div>\n  <div class="bar"><input id="dirIn" type="text" style="flex:1" placeholder="Folder path..."><button class="sec" onclick="scanDir()">Load</button><button class="warn" onclick="analyzeAll()">Analyze Quality</button></div>\n  <div class="bar"><input id="flt" type="text" style="flex:1" placeholder="Filter name/species..." oninput="drawList()"><select id="qFlt" style="width:95px" onchange="drawList()"><option value="ALL">All</option><option value="hero">Hero</option><option value="good">Good</option><option value="reject">Reject</option></select></div>\n  <div class="bar" style="background:#0c222e"><button class="sec" onclick="selByQual(\'ALL\')">All</button><button class="sec" onclick="selByQual(\'reject\')">Rejects</button><button class="sec" onclick="selNone()">None</button><button class="ok" onclick="bulkKeep()">Keep (<span id="selCnt">0</span>)</button><button class="bad" onclick="bulkTrash()">Trash</button></div>\n  <div id="list"></div>\n</div>\n<div id="work">\n  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><strong id="hdr" style="color:#38bdf8">Loading dump...</strong><div style="display:flex;gap:6px"><button class="sec" onclick="toggleGrid()">3x3 Grid</button><span style="font-size:0.72rem;color:#94a3b8;align-self:center">[Click] Focal | [I/O] Cut | [J/L] +/-2s | [S] Save | [X] Trash</span></div></div>\n  <div id="playerBox" onclick="setFocal(event)"><div id="mediaSlot"></div><div id="gridOverlay"></div><div id="focalDot"></div></div>\n  <div id="vidTools" class="grid">\n    <div><label>In (sec) [I]</label><input id="inPt" type="number" step="0.1" value="0"></div>\n    <div><label>Out (sec) [O]</label><input id="outPt" type="number" step="0.1" value="4"></div>\n    <div><label>Speed</label><select id="spd"><option value="1">1.0x Normal</option><option value="0.5">0.5x Slow-Mo</option><option value="2">2.0x Fast</option></select></div>\n    <div><label>Segment Species</label><input id="segLbl" type="text" value="octopus"></div>\n    <div style="display:flex;align-items:flex-end;gap:5px"><button class="sec" onclick="addSeg()">+Cut</button><button class="sec" onclick="grabStill()">Still</button><button class="ok" onclick="exportAll()">Export [S]</button></div>\n  </div>\n  <div id="segQueue"></div>\n  <div class="grid">\n    <div><label>Dive Site / Location</label><input id="gSite" type="text"></div>\n    <div><label>People</label><input id="gPeople" type="text"></div>\n    <div><label>Extra Tags</label><input id="gTags" type="text" placeholder="hero, macro..."></div>\n    <div><label>Smart Aspect / Rotate</label><div style="display:flex;gap:4px"><select id="aspect"><option value="original">Orig</option><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="4:5">4:5</option></select><select id="rot" style="width:68px" onchange="applyLook()"><option value="0">0</option><option value="90">90</option><option value="180">180</option><option value="270">270</option></select></div></div>\n    <div><label>Dehaze / Bokeh / Pop</label><div style="display:flex;gap:4px"><input id="dehaze" type="range" min="0" max="1" step="0.1" value="0" oninput="applyLook()"><input id="bokeh" type="range" min="0" max="1" step="0.1" value="0" title="f/1.4 BG Bokeh"><input id="pop" type="range" min="0" max="1" step="0.1" value="0" oninput="applyLook()"></div></div>\n    <div><label>Bradford Tint / 3D LUT</label><div style="display:flex;gap:4px"><input id="tint" type="range" min="0" max="25" value="0" oninput="applyLook()"><select id="lut" style="width:95px"><option value="none">No LUT</option><option value="uw_coral_pop">Coral Pop</option><option value="teal_orange">Teal/Orange</option><option value="kodak_2383">Kodak 2383</option></select></div></div>\n    <div style="display:flex;align-items:flex-end;gap:5px"><button id="keepPhotoBtn" class="ok" style="display:none" onclick="savePhoto()">Keep Photo [S]</button><button class="bad" onclick="trashCur()">Trash [X]</button></div>\n  </div>\n  <div id="toast" style="color:#34d399;font-size:0.82rem;height:16px"></div>\n</div>\n'
-        h2 = '<script>\nlet files=[], curIdx=-1, segs=[], selected=new Set(), focalStr="";\nfunction toast(m){const t=document.getElementById(\'toast\');t.innerText=m;setTimeout(()=>t.innerText=\'\',3000);}\nasync function scanDir(){const r=await(await fetch(\'/api/files?dir=\'+encodeURIComponent(dirIn.value))).json();files=r.files;dirIn.value=r.dir;if(!gSite.value)gSite.value=r.site;selected.clear();updateSelCnt();drawList();if(files.length)openIdx(0);}\nasync function analyzeAll(){toast(\'Analyzing Hero Score & BioCLIP species...\');for(let i=0;i<files.length;i++){const f=files[i];const r=await(await fetch(\'/api/analyze?path=\'+encodeURIComponent(f.path)+\'&type=\'+f.type)).json();f.sharpness=r.sharpness;f.quality=r.quality;f.hero_score=r.hero_score;f.auto_focal=r.auto_focal;if(r.species)f.species=r.species;if(i%3===0)drawList();}drawList();toast(\'Quality & species analysis complete!\');}\nfunction drawList(){\n  const q=flt.value.toLowerCase(), qf=qFlt.value, box=document.getElementById(\'list\'); box.innerHTML=\'\';\n  files.forEach((f,i)=>{\n    if(qf!==\'ALL\'&&f.quality!==qf)return;\n    if(q && !(f.name+f.species).toLowerCase().includes(q))return;\n    const d=document.createElement(\'div\'); d.className=\'rowItem\'+(i===curIdx?\' active\':\'\');\n    const chk=selected.has(f.path)?\'checked\':\'\';\n    const bCls=f.quality===\'hero\'?\'b-hero\':(f.quality===\'good\'?\'b-good\':(f.quality===\'reject\'?\'b-reject\':\'b-unscanned\'));\n    const bTxt=f.hero_score?f.quality+\' \'+Math.round(f.hero_score):f.quality;\n    d.innerHTML=`<input type="checkbox" style="width:auto" ${chk} onclick="event.stopPropagation();toggleSel(\'${f.path.replace(/\\\\/g,\'\\\\\')}\')"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="openIdx(${i})">${f.type===\'video\'?\'[VID]\':\'[PIC]\'} ${f.name} ${f.species?\'(\'+f.species+\')\':\'\'}</span><span class="badge ${bCls}">${bTxt}</span>`;\n    box.appendChild(d);\n  });\n}\nfunction toggleSel(p){selected.has(p)?selected.delete(p):selected.add(p);updateSelCnt();}\nfunction selByQual(q){files.forEach(f=>{if(q===\'ALL\'||f.quality===q)selected.add(f.path);});updateSelCnt();drawList();}\nfunction selNone(){selected.clear();updateSelCnt();drawList();}\nfunction updateSelCnt(){document.getElementById(\'selCnt\').innerText=selected.size;}\nasync function bulkTrash(){if(!selected.size||!confirm(\'Move \'+selected.size+\' files to Recycle Bin?\'))return;await fetch(\'/api/bulk\',{method:\'POST\',body:JSON.stringify({action:\'trash\',paths:Array.from(selected)})});files=files.filter(f=>!selected.has(f.path));selected.clear();updateSelCnt();openIdx(Math.min(curIdx,files.length-1));toast(\'Trashed selected files\');}\nasync function bulkKeep(){const pics=files.filter(f=>selected.has(f.path)&&f.type===\'photo\').map(f=>f.path);if(!pics.length){toast(\'Select photos first\');return;}const r=await(await fetch(\'/api/bulk\',{method:\'POST\',body:JSON.stringify({action:\'keep_photo\',paths:pics,label:segLbl.value,site:gSite.value,people:gPeople.value,tags:gTags.value})})).json();toast(\'Cataloged \'+r.count+\' photos!\');}\nfunction openIdx(i){\n  if(i<0||i>=files.length)return; curIdx=i; segs=[]; drawSegs(); drawList();\n  const f=files[i]; hdr.innerText=`[${i+1}/${files.length}] ${f.folder}/${f.name} (${f.size_mb} MB)`;\n  focalStr=f.auto_focal||\'\'; if(focalStr&&focalStr.includes(\',\')){const [ax,ay]=focalStr.split(\',\');focalDot.style.left=(parseFloat(ax)*100)+\'%\';focalDot.style.top=(parseFloat(ay)*100)+\'%\';focalDot.style.display=\'block\';}else{focalDot.style.display=\'none\';}\n  const slot=document.getElementById(\'mediaSlot\');\n  if(f.type===\'video\'){slot.innerHTML=`<video id="v" controls autoplay src="/stream?path=${encodeURIComponent(f.path)}"></video>`;vidTools.style.display=\'grid\';keepPhotoBtn.style.display=\'none\';inPt.value=0;outPt.value=4;}\n  else{slot.innerHTML=`<img id="im" class="view" src="/stream?path=${encodeURIComponent(f.path)}">`;vidTools.style.display=\'none\';keepPhotoBtn.style.display=\'inline-block\';if(f.species){segLbl.value=f.species;}else{segLbl.value=\'detecting...\';fetch(\'/api/detect_photo?path=\'+encodeURIComponent(f.path)).then(r=>r.json()).then(d=>{f.species=d.label;segLbl.value=d.label;drawList();});}}\n}\nfunction toggleGrid(){gridOverlay.style.display=gridOverlay.style.display===\'block\'?\'none\':\'block\';}\nfunction setFocal(e){const r=playerBox.getBoundingClientRect(),fx=((e.clientX-r.left)/r.width).toFixed(2),fy=((e.clientY-r.top)/r.height).toFixed(2);focalStr=`${fx},${fy}`;focalDot.style.left=(e.clientX-r.left)+\'px\';focalDot.style.top=(e.clientY-r.top)+\'px\';focalDot.style.display=\'block\';toast(\'Focal point: \'+focalStr);}\nfunction applyLook(){const el=document.getElementById(\'v\')||document.getElementById(\'im\');if(!el)return;el.style.filter=`hue-rotate(-${tint.value}deg) contrast(${100+Math.round(parseFloat(dehaze.value)*22+parseFloat(pop.value)*18)}%) saturate(${100+parseInt(tint.value)+Math.round(parseFloat(dehaze.value)*15)}%)`;el.style.transform=`rotate(${rot.value}deg)`;}\nfunction addSeg(){const s=parseFloat(inPt.value),e=parseFloat(outPt.value),l=segLbl.value||\'marine_life\';if(e-s<0.4)return;segs.push({start:s,end:e,label:l});drawSegs();}\nfunction drawSegs(){segQueue.innerHTML=segs.map((s,i)=>`<span class="segPill">${s.label}: ${s.start}s - ${s.end}s <b style="cursor:pointer" onclick="segs.splice(${i},1);drawSegs()">x</b></span>`).join(\'\');}\nasync function grabStill(){const f=files[curIdx],v=document.getElementById(\'v\');if(!f||!v)return;const r=await(await fetch(\'/api/grab_still\',{method:\'POST\',body:JSON.stringify({path:f.path,ts:v.currentTime,label:segLbl.value,site:gSite.value,people:gPeople.value,tags:gTags.value,focal:focalStr})})).json();if(r.ok)toast(\'Saved still: \'+r.created);}\nasync function exportAll(){const f=files[curIdx];if(!f)return;if(!segs.length)addSeg();toast(\'Exporting...\');const r=await(await fetch(\'/api/export\',{method:\'POST\',body:JSON.stringify({path:f.path,segments:segs,site:gSite.value,people:gPeople.value,tags:gTags.value,focal:focalStr,speed:parseFloat(spd.value),grade:getGrade()})})).json();if(r.ok){toast(\'Exported: \'+r.created.join(\', \'));segs=[];drawSegs();}}\nasync function savePhoto(){const f=files[curIdx];if(!f)return;const r=await(await fetch(\'/api/keep_photo\',{method:\'POST\',body:JSON.stringify({path:f.path,label:segLbl.value,site:gSite.value,people:gPeople.value,tags:gTags.value,focal:focalStr,rotate:parseInt(rot.value),aspect:aspect.value,grade:getGrade()})})).json();if(r.ok)toast(\'Cataloged: \'+r.created[0]);}\nasync function trashCur(){const f=files[curIdx];if(!f)return;await fetch(\'/api/trash\',{method:\'POST\',body:JSON.stringify({path:f.path})});files.splice(curIdx,1);openIdx(Math.min(curIdx,files.length-1));toast(\'Trashed \'+f.name);}\ndocument.addEventListener(\'keydown\',e=>{if([\'INPUT\',\'SELECT\'].includes(e.target.tagName))return;const v=document.getElementById(\'v\');if(e.code===\'Space\'&&v){e.preventDefault();v.paused?v.play():v.pause();}else if(e.key.toLowerCase()===\'i\'&&v){inPt.value=v.currentTime.toFixed(2);}else if(e.key.toLowerCase()===\'o\'&&v){outPt.value=v.currentTime.toFixed(2);}else if(e.key.toLowerCase()===\'j\'&&v){v.currentTime=Math.max(0,v.currentTime-2);}else if(e.key.toLowerCase()===\'l\'&&v){v.currentTime+=2;}else if(e.key.toLowerCase()===\'s\'){files[curIdx]?.type===\'video\'?exportAll():savePhoto();}else if(e.key.toLowerCase()===\'x\'){trashCur();}else if(e.key===\'ArrowDown\'){e.preventDefault();openIdx(curIdx+1);}else if(e.key===\'ArrowUp\'){e.preventDefault();openIdx(curIdx-1);}});\nscanDir();\n</script></body></html>'
-        return h1 + h2
+        with open(os.path.join('web', 'dump_studio.html'), 'r', encoding='utf-8') as f:
+            return f.read()
+
 
     def serve(self) -> None:
         svc = self
@@ -418,7 +521,19 @@ class DumpEditorService:
 
             def do_GET(self):
                 u = urlparse(self.path)
-                if u.path == "/":
+                if u.path.startswith("/static/"):
+                    fp_s = os.path.join("web", os.path.basename(u.path))
+                    if os.path.exists(fp_s):
+                        ctype = "text/css" if fp_s.endswith(".css") else "application/javascript"
+                        with open(fp_s, "rb") as sf:
+                            data = sf.read()
+                        self.send_response(200)
+                        self.send_header("Content-Type", ctype)
+                        self.end_headers()
+                        self.wfile.write(data)
+                    else:
+                        self.send_error(404)
+                elif u.path == "/":
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
@@ -457,6 +572,8 @@ class DumpEditorService:
                             self.end_headers()
                             self.wfile.write(jpg_bytes)
                             return
+                    if os.path.splitext(fp)[1].lower() in (".mp4", ".mov", ".m4v", ".mkv"):
+                        fp = svc._get_browser_playable_video(fp)
                     fsize = os.path.getsize(fp)
                     ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
                     rng = self.headers.get("Range")
@@ -497,6 +614,12 @@ class DumpEditorService:
                     if p and os.path.exists(p):
                         send2trash(os.path.abspath(p))
                     res = {"ok": True}
+                elif self.path == "/api/preview_grade":
+                    res = svc.render_exact_graded_preview(body["path"], body.get("type", "photo"), float(body.get("ts", 0)), body.get("grade", {}), body.get("focal", ""), float(body.get("horizon", 0)))
+                elif self.path == "/api/auto_cuts":
+                    res = {"cuts": svc.auto_find_video_cuts(body["path"])}
+                elif self.path == "/api/presets":
+                    res = {"presets": svc.manage_user_presets(body.get("action", "list"), body.get("name", ""), body.get("grade"))}
                 else:
                     res = {"ok": False}
                 self.send_response(200)
