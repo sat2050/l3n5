@@ -260,7 +260,7 @@ class WatchService:
                 metrics = editor.analyze_file_quality(pp, "photo")
                 if metrics["quality"] in ("hero", "good"):
                     sp = metrics.get("species") or "wildlife"
-                    res = editor.keep_photo(pp, sp, site, "", f"travel_sync,{metrics['quality']}", metrics.get("auto_focal", ""), 0, "original", 0.0, 0.0, 0.0, self.settings.magenta_tint)
+                    res = editor.keep_photo(pp, sp, site, "", f"travel_sync,{metrics['quality']}", metrics.get("auto_focal", ""), 0, "original", {"tint": round(self.settings.magenta_tint / 25.0, 2)})
                     if res.get("ok"):
                         heroes_kept += 1
                         spotted_species.add(sp)
