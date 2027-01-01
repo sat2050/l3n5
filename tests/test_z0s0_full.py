@@ -362,3 +362,73 @@ def test_photocat_duplicate_cleaner_and_organizer(tmp_path):
 
     org = pc.organize_and_batch_rename(str(src), str(tmp_path / "sorted"), site_tag="Andaman", max_dim=160)
     assert org["organized"] == 2
+
+def test_sidecars_and_hsl_curves(tmp_path):
+    from services.sidecar_service import SidecarService
+    from transforms.hsl_curves import HSLCurvesEngine
+
+    media_f = tmp_path / "GX01001.MP4"
+    media_f.write_bytes(b"dummy")
+    saved = SidecarService.save(str(media_f), {"rating": 5, "color_label": "red", "grade": {"exposure": 0.3}})
+    assert saved["rating"] == 5 and saved["color_label"] == "red"
+    reloaded = SidecarService.load(str(media_f))
+    assert reloaded["grade"]["exposure"] == 0.3
+
+    img = np.full((120, 160, 3), (180, 90, 40), dtype=np.uint8)
+    hsl_out = HSLCurvesEngine.apply_8channel_hsl(img, {"blue": (0.1, 0.4, 0.1), "orange": (0.0, 0.3, 0.0)})
+    lgg_out = HSLCurvesEngine.apply_lift_gamma_gain(hsl_out, lift=0.05, gamma=0.1, gain=0.1)
+    assert lgg_out.shape == img.shape
+
+def test_phase2_optics_reframe_timeline_and_fcpxml(tmp_path):
+    from transforms.auto_reframe import AutoReframeAndMaskEngine
+    from transforms.lens_optics import LensOpticsEngine
+    from services.timeline_service import TimelineService
+    from exporters.delivery_profiles import DeliveryExporter
+
+    img = np.full((180, 320, 3), (80, 120, 150), dtype=np.uint8)
+    cv2.circle(img, (160, 90), 30, (240, 220, 190), -1)
+
+    boxes = AutoReframeAndMaskEngine.compute_smoothed_reframe_boxes([img, img], target_aspect=9.0 / 16.0)
+    assert len(boxes) == 2 and boxes[0][2] < 320
+
+    grad = AutoReframeAndMaskEngine.graduated_sky_surface_filter(img, top_ev_drop=0.4)
+    healed = AutoReframeAndMaskEngine.heal_backscatter_spots(grad)
+    dew = LensOpticsEngine.fisheye_dewarp(healed, strength=0.4)
+    ca = LensOpticsEngine.remove_chromatic_aberration(dew, shift_px=1.0)
+    assert ca.shape == img.shape
+
+    pic = tmp_path / "kb_test.jpg"
+    cv2.imwrite(str(pic), ca)
+    tl = TimelineService(output_dir=str(tmp_path / "out"), fps=10.0, width=320, height=180)
+    kb_mp4 = str(tmp_path / "out" / "kb.mp4")
+    assert tl.render_photo_ken_burns_clip(str(pic), kb_mp4, duration_sec=0.5, title="cuttlefish", subtitle="Andaman")
+
+    xml_file = DeliveryExporter.export_fcpxml_timeline([{"clip_id": "C1", "file_path": kb_mp4, "duration_sec": 1.5}], str(tmp_path / "out" / "edit.fcpxml"))
+    assert os.path.exists(xml_file)
+
+def test_phase3_computational_logbook_and_analytics(tmp_path):
+    from transforms.computational_photo import ComputationalPhotoEngine
+    from exporters.trip_book import ExpeditionLogbookExporter
+    from services.analytics_service import AnalyticsService
+
+    im1 = np.full((120, 160, 3), (60, 100, 140), dtype=np.uint8)
+    im2 = np.full((120, 160, 3), (120, 180, 220), dtype=np.uint8)
+    cv2.circle(im1, (80, 60), 25, (255, 255, 255), -1)
+
+    hdr = ComputationalPhotoEngine.merge_bracketed_hdr([im1, im2])
+    fstack = ComputationalPhotoEngine.macro_focus_stack([im1, im2])
+    assert hdr is not None and hdr.shape == im1.shape
+    assert fstack is not None and fstack.shape == im1.shape
+
+    db = str(tmp_path / "p3.db")
+    p = tmp_path / "manta.jpg"
+    cv2.imwrite(str(p), hdr)
+    cat = CatalogService(db)
+    cat.upsert_clip(CatalogRecord("MANTA_1", str(p), str(p), str(p), "Raja Ampat", "manta_ray", 0.0, "160x120", False, 0.0, 0.0, 2.5, media_type="photo", camera_model="Canon R5 Mark II", capture_date="2026-01-01"))
+
+    book_html = ExpeditionLogbookExporter(db, str(tmp_path / "out")).build_logbook()
+    assert os.path.exists(book_html)
+
+    ins = AnalyticsService(db).generate_insights(today_mm_dd="01-01")
+    assert ins["total_assets"] == 1
+    assert len(ins["on_this_day"]) == 1

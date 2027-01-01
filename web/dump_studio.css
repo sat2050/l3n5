@@ -21,3 +21,6 @@ label { font-size: 0.68rem; color: #7dd3fc; display: block; margin-bottom: 2px; 
 button { padding: 5px 9px; border-radius: 6px; border: none; font-weight: 600; cursor: pointer; background: #0284c7; color: #fff; font-size: 0.74rem; }
 button.sec { background: #1e3a5f; } button.ok { background: #047857; } button.bad { background: #991b1b; } button.warn { background: #b45309; }
 .segPill { background: #13384a; border: 1px solid #38bdf8; padding: 3px 8px; border-radius: 12px; font-size: 0.73rem; display: inline-flex; gap: 6px; align-items: center; margin: 2px; }
+
+.loupeZoom { transform: scale(2.2) !important; cursor: zoom-out !important; }
+.c-red { border-left: 4px solid #ef4444 !important; } .c-yellow { border-left: 4px solid #eab308 !important; } .c-green { border-left: 4px solid #22c55e !important; } .c-blue { border-left: 4px solid #3b82f6 !important; }

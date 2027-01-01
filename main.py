@@ -177,12 +177,19 @@ def main() -> None:
     p.add_argument("--modules", type=str, default="", help="Comma-separated transform modules to enable")
     p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--trip-map", action="store_true", help="Generate and open interactive GPS Trip Map & Wildlife Checklist")
+        p.add_argument("--build-story", action="store_true", help="Assemble catalog videos & Ken Burns photos into story_sequence.mp4")
+        p.add_argument("--export-fcpxml", type=str, default="", help="Export catalog selects as FCPXML timeline for DaVinci Resolve / Premiere")
+        p.add_argument("--trip-book", action="store_true", help="Build and open offline HTML5 Expedition Logbook")
+        p.add_argument("--insights", action="store_true", help="Display Gear, Species, Location Analytics & On This Day memories")
+        p.add_argument("--hdr-merge", nargs="+", default=[], help="Merge bracketed exposure photos into HDR master")
+        p.add_argument("--focus-stack", nargs="+", default=[], help="Focus-stack macro burst photos into tack-sharp master")
+        p.add_argument("--stitch-pano", nargs="+", default=[], help="Stitch overlapping sequence photos into wide panorama")
     p.add_argument("--search", type=str, help="Keyword search across catalog")
     p.add_argument("--semantic-search", type=str, help="Natural-language CLIP visual search (e.g. 'cuttlefish over coral')")
     p.add_argument("--beat-reel", action="store_true", help="Build a beat-synced highlight reel from catalog videos")
-        p.add_argument("--photocat", action="store_true", help="Run PhotoCat duplicate burst & clutter cleaner on --dir")
-        p.add_argument("--organize-photos", type=str, default="", help="Sort & EXIF-rename photos from --dir into YYYY/YYYY-MM_Site folders at destination")
-        p.add_argument("--max-dim", type=int, default=0, help="Max pixel dimension when batch-resizing photos with --organize-photos")
+    p.add_argument("--photocat", action="store_true", help="Run PhotoCat duplicate burst & clutter cleaner on --dir")
+    p.add_argument("--organize-photos", type=str, default="", help="Sort & EXIF-rename photos from --dir into YYYY/YYYY-MM_Site folders at destination")
+    p.add_argument("--max-dim", type=int, default=0, help="Max pixel dimension when batch-resizing photos with --organize-photos")
     p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [era/angle]")
     p.add_argument("--rename-person", nargs=2, help="Rename auto-enrolled person: --rename-person Person_01 Rohan")
     p.add_argument("--list-faces", action="store_true", help="List all enrolled & auto-detected people")
@@ -241,21 +248,22 @@ def main() -> None:
             return
 
         if args.photocat:
-                pc = PhotoCatService(args.dir)
-                rep = pc.analyze_clutter_and_duplicates()
-                print(f"PhotoCat Scan ({rep['folder']}): {rep['total_photos']} photos | {len(rep['similar_groups'])} burst/dup groups | {len(rep['junk_files'])} junk/blurry | Reclaimable: {rep['reclaimable_mb']} MB")
-                if args.auto_trash_rejects:
-                    bad = [d["path"] for g in rep["similar_groups"] for d in g["duplicates"]] + [j["path"] for j in rep["junk_files"]]
-                    res = pc.clean_duplicates_and_junk(bad)
-                    print(f"Cleaned {res['trashed']} files -> Freed {res['freed_mb']} MB!")
-                return
+            pc = PhotoCatService(args.dir)
+            rep = pc.analyze_clutter_and_duplicates()
+            print(f"PhotoCat Scan ({rep['folder']}): {rep['total_photos']} photos | {len(rep['similar_groups'])} burst/dup groups | {len(rep['junk_files'])} junk/blurry | Reclaimable: {rep['reclaimable_mb']} MB")
 
-            if args.organize_photos:
-                res = PhotoCatService(args.dir).organize_and_batch_rename(args.dir, args.organize_photos, settings.dive_site, args.max_dim)
-                print(f"Organized & EXIF-renamed {res['organized']} photos into {res['dest_root']}")
-                return
+        if args.auto_trash_rejects:
+            bad = [d["path"] for g in rep["similar_groups"] for d in g["duplicates"]] + [j["path"] for j in rep["junk_files"]]
+            res = pc.clean_duplicates_and_junk(bad)
+            print(f"Cleaned {res['trashed']} files -> Freed {res['freed_mb']} MB!")
+            return
 
-            if args.beat_reel:
+        if args.organize_photos:
+            res = PhotoCatService(args.dir).organize_and_batch_rename(args.dir, args.organize_photos, settings.dive_site, args.max_dim)
+            print(f"Organized & EXIF-renamed {res['organized']} photos into {res['dest_root']}")
+            return
+
+        if args.beat_reel:
             vids = [r["file_path"] for r in CatalogService(settings.db_path).search() if r["media_type"] == "video"]
             out = MediaService(settings.output_dir, settings.target_resolution, settings.fps, settings.ffmpeg_encoder).build_beat_synced_reel(vids, "beat_synced_reel.mp4", settings.music_track, settings.music_volume)
             print(f"Created beat-synced highlight reel -> {out}")
@@ -276,7 +284,57 @@ def main() -> None:
             StudioUIService(settings.db_path, settings.output_dir).serve()
             return
 
-        if args.trip_map:
+        if args.build_story:
+                from services.timeline_service import TimelineService
+                rows = CatalogService(settings.db_path).search()
+                seq_items = [{"path": r["file_path"], "type": r["media_type"], "label": r["detected_label"], "site": r["dive_site"]} for r in rows[:20]]
+                out_s = TimelineService(settings.output_dir).assemble_story_sequence(seq_items)
+                print(f"Built multi-clip story sequence -> {out_s}")
+                return
+
+            if args.trip_book:
+                from exporters.trip_book import ExpeditionLogbookExporter
+                book = ExpeditionLogbookExporter(settings.db_path, settings.output_dir).build_logbook()
+                print(f"Built Offline Expedition Logbook -> {book}")
+                webbrowser.open(Path(book).as_uri())
+                return
+
+            if args.insights:
+                from services.analytics_service import AnalyticsService
+                ins = AnalyticsService(settings.db_path).generate_insights()
+                print(f"\n=== L3N5_z0s0 Studio Insights ({ins['total_assets']} Assets | {ins['total_catalog_mb']} MB) ===")
+                print(f"Top Species: {ins['top_species']}")
+                print(f"Top Locations: {ins['top_sites']}")
+                print(f"Top Cameras: {ins['top_cameras']}")
+                print(f"On This Day Memories: {len(ins['on_this_day'])}")
+                return
+
+            if args.hdr_merge or args.focus_stack or args.stitch_pano:
+                import cv2
+                from transforms.computational_photo import ComputationalPhotoEngine
+                os.makedirs(settings.output_dir, exist_ok=True)
+                if args.hdr_merge:
+                    res = ComputationalPhotoEngine.merge_bracketed_hdr([cv2.imread(p) for p in args.hdr_merge])
+                    out = os.path.join(settings.output_dir, "hdr_merged_master.jpg")
+                elif args.focus_stack:
+                    res = ComputationalPhotoEngine.macro_focus_stack([cv2.imread(p) for p in args.focus_stack])
+                    out = os.path.join(settings.output_dir, "focus_stacked_macro.jpg")
+                else:
+                    res = ComputationalPhotoEngine.stitch_panorama([cv2.imread(p) for p in args.stitch_pano])
+                    out = os.path.join(settings.output_dir, "stitched_panorama.jpg")
+                if res is not None:
+                    cv2.imwrite(out, res, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                    print(f"Saved computational master -> {out}")
+                return
+
+            if args.export_fcpxml:
+                from exporters.delivery_profiles import DeliveryExporter
+                rows = CatalogService(settings.db_path).search()
+                xml_out = DeliveryExporter.export_fcpxml_timeline(rows, args.export_fcpxml)
+                print(f"Exported NLE FCPXML timeline -> {xml_out}")
+                return
+
+            if args.trip_map:
             map_html = WatchService(".", settings, ai_cfg).export_trip_map_and_checklist()
             webbrowser.open(Path(map_html).as_uri())
             return

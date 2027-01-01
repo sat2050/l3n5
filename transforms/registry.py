@@ -2,6 +2,9 @@ import json, os
 from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 from services.transform_service import TransformService
+from transforms.hsl_curves import HSLCurvesEngine
+from transforms.auto_reframe import AutoReframeAndMaskEngine
+from transforms.lens_optics import LensOpticsEngine
 
 class TransformPipeline:
     DEFAULT_ORDER = ["horizon", "denoise", "dehaze", "white_balance", "tone_exposure", "clarity", "bokeh", "vibrance", "lut", "vignette"]

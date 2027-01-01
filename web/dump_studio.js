@@ -88,3 +88,97 @@ async function runPhotoCat() {
     scanDir(); toast(`PhotoCat freed ${r.reclaimable_mb} MB!`);
   }
 }
+
+let undoStack = [], redoStack = [], copiedGrade = null, loupeActive = false;
+
+function pushUndo() {
+  undoStack.push(JSON.stringify(getGrade()));
+  if (undoStack.length > 30) undoStack.shift();
+  redoStack = [];
+}
+function undoGrade() {
+  if (!undoStack.length) return;
+  redoStack.push(JSON.stringify(getGrade()));
+  applyGradeObj(JSON.parse(undoStack.pop()));
+  toast('Undo applied');
+}
+function redoGrade() {
+  if (!redoStack.length) return;
+  undoStack.push(JSON.stringify(getGrade()));
+  applyGradeObj(JSON.parse(redoStack.pop()));
+  toast('Redo applied');
+}
+function copyGrade() { copiedGrade = getGrade(); toast('Copied grade to clipboard!'); }
+async function pasteGrade() {
+  if (!copiedGrade) { toast('Copy a grade first'); return; }
+  pushUndo(); applyGradeObj(copiedGrade); persistSidecar();
+  if (selected.size > 1) {
+    await fetch('/api/sidecar_batch_grade', { method: 'POST', body: JSON.stringify({ paths: Array.from(selected), grade: copiedGrade }) });
+    toast(`Pasted grade to ${selected.size} selected files!`);
+  } else {
+    toast('Pasted grade!');
+  }
+}
+function applyGradeObj(g) {
+  gExp.value = g.exposure || 0; gCon.value = g.contrast || 0; gHi.value = g.highlights || 0; gSh.value = g.shadows || 0;
+  gTemp.value = g.temp || 0; tint.value = g.tint || 0; gVib.value = g.vibrance || 0; gSat.value = g.saturation || 0;
+  pop.value = g.clarity || 0; dehaze.value = g.dehaze || 0; denoise.value = g.denoise || 0; bokeh.value = g.bokeh || 0;
+  gVig.value = g.vignette || 0; lut.value = g.lut || 'none'; gHor.value = g.horizon || 0;
+  if (document.getElementById('hslBlue')) hslBlue.value = (g.hsl && g.hsl.blue) ? g.hsl.blue[1] : 0;
+  if (document.getElementById('hslOrange')) hslOrange.value = (g.hsl && g.hsl.orange) ? g.hsl.orange[1] : 0;
+  if (document.getElementById('gGamma')) gGamma.value = g.gamma || 0;
+  applyLook();
+}
+async function persistSidecar() {
+  const f = files[curIdx]; if (!f) return;
+  const sc = { rating: parseInt(curStar?.value || 0), color_label: curColor?.value || '', focal: focalStr, aspect: aspect.value, grade: getGrade(), segments: segs };
+  f.sidecar = sc;
+  await fetch('/api/sidecar_save', { method: 'POST', body: JSON.stringify({ path: f.path, data: sc }) });
+}
+function setStar(val) { if (curStar) curStar.value = val; persistSidecar(); drawList(); toast('Rated ' + val + '★'); }
+function setColorLabel(col) { if (curColor) curColor.value = col; persistSidecar(); drawList(); toast('Label: ' + (col || 'none')); }
+function toggleLoupe() {
+  loupeActive = !loupeActive;
+  const el = document.getElementById('v') || document.getElementById('im');
+  if (el) el.classList.toggle('loupeZoom', loupeActive);
+  toast(loupeActive ? '100% Loupe Zoom ON' : 'Loupe OFF');
+}
+
+const _origGetGrade = getGrade;
+getGrade = function() {
+  const g = _origGetGrade();
+  g.gamma = parseFloat(document.getElementById('gGamma')?.value || 0);
+  g.hsl = {
+    blue: [0, parseFloat(document.getElementById('hslBlue')?.value || 0), 0],
+    cyan: [0, parseFloat(document.getElementById('hslBlue')?.value || 0) * 0.7, 0],
+    orange: [0, parseFloat(document.getElementById('hslOrange')?.value || 0), 0],
+    red: [0, parseFloat(document.getElementById('hslOrange')?.value || 0) * 0.6, 0]
+  };
+  return g;
+};
+
+const _origOpenIdx = openIdx;
+openIdx = function(i) {
+  _origOpenIdx(i);
+  const f = files[i]; if (!f) return;
+  undoStack = []; redoStack = [];
+  const sc = f.sidecar || {};
+  if (document.getElementById('curStar')) curStar.value = sc.rating || 0;
+  if (document.getElementById('curColor')) curColor.value = sc.color_label || '';
+  if (sc.grade && Object.keys(sc.grade).length) applyGradeObj(sc.grade);
+  if (sc.segments && sc.segments.length) { segs = sc.segments; drawSegs(); }
+};
+
+document.addEventListener('keydown', e => {
+  if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
+  if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undoGrade(); }
+  else if (e.ctrlKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redoGrade(); }
+  else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); copyGrade(); }
+  else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteGrade(); }
+  else if (['1', '2', '3', '4', '5'].includes(e.key)) { setStar(e.key); }
+  else if (e.key === '6') { setColorLabel('red'); }
+  else if (e.key === '7') { setColorLabel('yellow'); }
+  else if (e.key === '8') { setColorLabel('green'); }
+  else if (e.key === '9') { setColorLabel('blue'); }
+  else if (e.key.toLowerCase() === 'z') { toggleLoupe(); }
+});

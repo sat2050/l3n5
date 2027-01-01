@@ -20,6 +20,7 @@ from services.catalog_service import CatalogService
 from services.logging_service import LoggingService
 from services.transform_service import TransformService
 from services.photocat_service import PhotoCatService
+from services.sidecar_service import SidecarService
 from transforms.registry import TransformPipeline
 
 class DumpEditorService:
@@ -97,7 +98,8 @@ class DumpEditorService:
                 "quality": c["quality"] if valid else "unscanned",
                 "hero_score": c["hero_score"] if valid else None,
                 "auto_focal": c["auto_focal"] if valid else "",
-                "species": c["species"] if valid else ""
+                "species": c["species"] if valid else "",
+                "sidecar": SidecarService.load(ap)
             })
         return items
 
@@ -189,8 +191,11 @@ class DumpEditorService:
     def _apply_grade_dict(self, bgr: np.ndarray, grade: dict, focal: str = "") -> np.ndarray:
         if not grade:
             return bgr
-        img = TransformService.level_horizon_crop(img, float((grade or {}).get("horizon", 0.0)))
+        bgr = TransformService.level_horizon_crop(bgr, float((grade or {}).get("horizon", 0.0)))
         f_xy = tuple(map(float, focal.split(","))) if (focal and "," in focal) else None
+        from transforms.hsl_curves import HSLCurvesEngine
+        bgr = HSLCurvesEngine.apply_lift_gamma_gain(bgr, float(grade.get('lift', 0.0)), float(grade.get('gamma', 0.0)), float(grade.get('gain', 0.0)))
+        bgr = HSLCurvesEngine.apply_8channel_hsl(bgr, grade.get('hsl', {}))
         return TransformService.full_color_grade(
             bgr,
             exposure=float(grade.get("exposure", 0.0)),
@@ -285,6 +290,7 @@ class DumpEditorService:
         cid = f"{parent}_{stem}_keep"
         out_jpg = os.path.join(self.output_dir, f"{cid}_final.jpg")
         out_thm = os.path.join(self.output_dir, f"{cid}_thumb.jpg")
+        img = None
         jpg_bytes = self._decode_photo_preview_jpeg(src_path)
         if jpg_bytes:
             img = cv2.imdecode(np.frombuffer(jpg_bytes, np.uint8), cv2.IMREAD_COLOR)
@@ -294,8 +300,9 @@ class DumpEditorService:
                 img = cv2.rotate(img, cv2.ROTATE_180)
             elif rotate == 270:
                 img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
-            img = TransformService.level_horizon_crop(img, float((grade or {}).get("horizon", 0.0)))
             f_xy = tuple(map(float, focal.split(","))) if (focal and "," in focal) else None
+            if img is not None:
+                img = TransformService.level_horizon_crop(img, float((grade or {}).get("horizon", 0.0)))
             img = TransformService.smart_aspect_crop(img, aspect=aspect, focal_xy=f_xy)
             img = self._apply_grade_dict(img, grade or {}, focal)
             cv2.imwrite(out_jpg, img, [cv2.IMWRITE_JPEG_QUALITY, 95])
@@ -614,6 +621,11 @@ class DumpEditorService:
                     res = svc.grab_video_frame(body["path"], float(body.get("ts", 0)), body.get("label", ""), body.get("site", ""), body.get("people", ""), body.get("tags", ""), body.get("focal", ""))
                 elif self.path == "/api/keep_photo":
                     res = svc.keep_photo(body["path"], body.get("label", ""), body.get("site", ""), body.get("people", ""), body.get("tags", ""), body.get("focal", ""), int(body.get("rotate", 0)), body.get("aspect", "original"), body.get("grade", {}))
+                elif self.path == "/api/sidecar_save":
+                    res = {"ok": True, "sidecar": SidecarService.save(body["path"], body.get("data", {}))}
+                elif self.path == "/api/sidecar_batch_grade":
+                    cnt = SidecarService.batch_apply_grade(body.get("paths", []), body.get("grade", {}))
+                    res = {"ok": True, "count": cnt}
                 elif self.path == "/api/photocat_clean":
                     res = PhotoCatService(svc.dump_dir).clean_duplicates_and_junk(body.get("paths", []))
                 elif self.path == "/api/bulk":
