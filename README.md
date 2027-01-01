@@ -40,38 +40,36 @@ L3N5_z0s0/
 
 ## CLI Command Cheat-Sheet
 
-> Replace `Z:\lens\Scripts\python.exe` with `python` if your virtual environment is already activated.
-
 ### 1. Interactive Studios & Visual Search
 
 | Workflow | Command |
 | :--- | :--- |
-| **Pro Dump NLE Studio** (Color Grade, Split Wipe, AI Cuts, Culling) | `Z:\lens\Scripts\python.exe main.py --dump-editor --dir "C:\temp\media" --site "th"` |
-| **Catalog & Semantic Search Web UI** | `Z:\lens\Scripts\python.exe main.py --ui` |
-| **Natural-Language CLIP Visual Search** | `Z:\lens\Scripts\python.exe main.py --semantic-search "cuttlefish hovering over coral"` |
-| **Keyword Catalog Search** | `Z:\lens\Scripts\python.exe main.py --search "Andaman"` |
+| **Pro Dump NLE Studio** (Color Grade, Split Wipe, AI Cuts, Culling) | `python main.py --dump-editor --dir "./media" --site "th"` |
+| **Catalog & Semantic Search Web UI** | `python main.py --ui` |
+| **Natural-Language CLIP Visual Search** | `python main.py --semantic-search "cuttlefish hovering over coral"` |
+| **Keyword Catalog Search** | `python main.py --search "Andaman"` |
 
 ### 2. Autonomous Processing, Triage & PhotoCat Cleanup
 
 | Workflow | Command |
 | :--- | :--- |
-| **Autonomous Batch Detect & Cut** | `Z:\lens\Scripts\python.exe main.py --autonomous --dir "C:\temp\media" --site "th"` |
-| **Headless Dump Analysis Report (JSON + HTML)** | `Z:\lens\Scripts\python.exe main.py --analyze-dump --dir "C:\temp\media" --site "th"` |
-| **Auto-Keep & Grade Heroes + Trash Rejects** | `Z:\lens\Scripts\python.exe main.py --analyze-dump --dir "C:\temp\media" --auto-keep-heroes --dehaze 0.4 --auto-trash-rejects` |
-| **PhotoCat Duplicate & Clutter Scan** | `Z:\lens\Scripts\python.exe main.py --photocat --dir "C:\temp\media"` |
-| **PhotoCat EXIF Date/Camera Organizer + Resize** | `Z:\lens\Scripts\python.exe main.py --organize-photos "D:\Archive" --dir "C:\temp\media" --site "th" --max-dim 2048` |
+| **Autonomous Batch Detect & Cut** | `python main.py --autonomous --dir "./media" --site "th"` |
+| **Headless Dump Analysis Report (JSON + HTML)** | `python main.py --analyze-dump --dir "./media" --site "th"` |
+| **Auto-Keep & Grade Heroes + Trash Rejects** | `python main.py --analyze-dump --dir "./media" --auto-keep-heroes --dehaze 0.4 --auto-trash-rejects` |
+| **PhotoCat Duplicate & Clutter Scan** | `python main.py --photocat --dir "./media"` |
+| **PhotoCat EXIF Date/Camera Organizer + Resize** | `python main.py --organize-photos "./archive" --dir "./media" --site "th" --max-dim 2048` |
 
 ### 3. Travel Cloud-Sync Daemon, Maps & Storytelling
 
 | Workflow | Command |
 | :--- | :--- |
-| **Cloud-Sync Travel Watcher (Auto-Free Cloud + Discord)** | `Z:\lens\Scripts\python.exe main.py --watch --dir "C:\CloudSync\Uploads" --free-cloud-space --webhook "https://discord.com..."` |
-| **Interactive GPS Trip Map & Wildlife Checklist** | `Z:\lens\Scripts\python.exe main.py --trip-map` |
-| **Offline HTML5 Expedition Logbook** | `Z:\lens\Scripts\python.exe main.py --trip-book` |
-| **Multi-Clip Ken Burns Story Sequencer** | `Z:\lens\Scripts\python.exe main.py --build-story` |
-| **Beat-Synced Music Highlight Reel** | `Z:\lens\Scripts\python.exe main.py --beat-reel --music "C:\music\track.mp3"` |
-| **Export FCPXML Timeline (DaVinci Resolve / Premiere)** | `Z:\lens\Scripts\python.exe main.py --export-fcpxml "processed\selects.fcpxml"` |
-| **Gear, Species & "On This Day" Insights** | `Z:\lens\Scripts\python.exe main.py --insights` |
+| **Cloud-Sync Travel Watcher (Auto-Free Cloud + Discord)** | `python main.py --watch --dir "./cloud_sync" --free-cloud-space --webhook "https://discord.com..."` |
+| **Interactive GPS Trip Map & Wildlife Checklist** | `python main.py --trip-map` |
+| **Offline HTML5 Expedition Logbook** | `python main.py --trip-book` |
+| **Multi-Clip Ken Burns Story Sequencer** | `python main.py --build-story` |
+| **Beat-Synced Music Highlight Reel** | `python main.py --beat-reel --music "path/to/track.mp3"` |
+| **Export FCPXML Timeline (DaVinci Resolve / Premiere)** | `python main.py --export-fcpxml "processed/selects.fcpxml"` |
+| **Gear, Species & "On This Day" Insights** | `python main.py --insights` |
 
 ### 4. Astrophotography & Computational Photography
 
@@ -79,9 +77,9 @@ L3N5_z0s0/
 | :--- | :--- |
 | **Lunar / Planetary Wavelet + Deconvolution Master** | `Z:\\lens\\Scripts\\python.exe main.py --astro-enhance "C:\\temp\\media\\moon.jpg"` |
 | **Lucky-Imaging Burst or 4K Video Stacker (Top 25% Seeing)** | `Z:\\lens\\Scripts\\python.exe main.py --lucky-stack "C:\\temp\\media\\moon_video.mp4"` |
-| **Bracketed Exposure HDR Merge** | `Z:\lens\Scripts\python.exe main.py --hdr-merge shot_m2.jpg shot_0.jpg shot_p2.jpg` |
-| **Macro Focus Stacking** | `Z:\lens\Scripts\python.exe main.py --focus-stack macro_1.jpg macro_2.jpg macro_3.jpg` |
-| **Wide Panorama Stitcher** | `Z:\lens\Scripts\python.exe main.py --stitch-pano pano_1.jpg pano_2.jpg pano_3.jpg` |
+| **Bracketed Exposure HDR Merge** | `python main.py --hdr-merge shot_m2.jpg shot_0.jpg shot_p2.jpg` |
+| **Macro Focus Stacking** | `python main.py --focus-stack macro_1.jpg macro_2.jpg macro_3.jpg` |
+| **Wide Panorama Stitcher** | `python main.py --stitch-pano pano_1.jpg pano_2.jpg pano_3.jpg` |
 
 ---
 
@@ -104,6 +102,5 @@ L3N5_z0s0/
 ## Running Tests
 
 ```powershell
-cd C:\L3N5_z0s0
-Z:\lens\Scripts\pytest.exe -v
+pytest -v
 ```
