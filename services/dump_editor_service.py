@@ -19,6 +19,7 @@ from services.metadata_service import MetadataService
 from services.catalog_service import CatalogService
 from services.logging_service import LoggingService
 from services.transform_service import TransformService
+from services.photocat_service import PhotoCatService
 from transforms.registry import TransformPipeline
 
 class DumpEditorService:
@@ -545,6 +546,12 @@ class DumpEditorService:
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(payload)
+                elif u.path == "/api/photocat_scan":
+                    res = PhotoCatService(svc.dump_dir).analyze_clutter_and_duplicates()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(res).encode("utf-8"))
                 elif u.path == "/api/analyze":
                     qs = parse_qs(u.query)
                     res = svc.analyze_file_quality(qs.get("path", [""])[0], qs.get("type", ["photo"])[0])
@@ -607,6 +614,8 @@ class DumpEditorService:
                     res = svc.grab_video_frame(body["path"], float(body.get("ts", 0)), body.get("label", ""), body.get("site", ""), body.get("people", ""), body.get("tags", ""), body.get("focal", ""))
                 elif self.path == "/api/keep_photo":
                     res = svc.keep_photo(body["path"], body.get("label", ""), body.get("site", ""), body.get("people", ""), body.get("tags", ""), body.get("focal", ""), int(body.get("rotate", 0)), body.get("aspect", "original"), body.get("grade", {}))
+                elif self.path == "/api/photocat_clean":
+                    res = PhotoCatService(svc.dump_dir).clean_duplicates_and_junk(body.get("paths", []))
                 elif self.path == "/api/bulk":
                     res = svc.bulk_action(body.get("action", ""), body.get("paths", []), body.get("label", ""), body.get("site", ""), body.get("people", ""), body.get("tags", ""))
                 elif self.path == "/api/trash":

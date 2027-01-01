@@ -174,12 +174,15 @@ def main() -> None:
     p.add_argument("--pop", type=float, default=0.0, help="Frequency-separation micro-texture strength (0.0 to 1.0)")
     p.add_argument("--clarity", type=float, default=0.0, help="Adobe midtone Clarity boost (-1.0 to 1.0)")
     p.add_argument("--lut", choices=["none", "uw_coral_pop", "teal_orange", "kodak_2383", "velvia_50", "bleach_bypass", "bw_silver"], default="none", help="3D Cinema LUT preset")
-        p.add_argument("--modules", type=str, default="", help="Comma-separated transform modules to enable")
+    p.add_argument("--modules", type=str, default="", help="Comma-separated transform modules to enable")
     p.add_argument("--gallery", action="store_true", help="Build and open static HTML gallery")
     p.add_argument("--trip-map", action="store_true", help="Generate and open interactive GPS Trip Map & Wildlife Checklist")
     p.add_argument("--search", type=str, help="Keyword search across catalog")
     p.add_argument("--semantic-search", type=str, help="Natural-language CLIP visual search (e.g. 'cuttlefish over coral')")
     p.add_argument("--beat-reel", action="store_true", help="Build a beat-synced highlight reel from catalog videos")
+        p.add_argument("--photocat", action="store_true", help="Run PhotoCat duplicate burst & clutter cleaner on --dir")
+        p.add_argument("--organize-photos", type=str, default="", help="Sort & EXIF-rename photos from --dir into YYYY/YYYY-MM_Site folders at destination")
+        p.add_argument("--max-dim", type=int, default=0, help="Max pixel dimension when batch-resizing photos with --organize-photos")
     p.add_argument("--enroll-face", nargs="+", help="Enroll face: --enroll-face Name ImagePath [era/angle]")
     p.add_argument("--rename-person", nargs=2, help="Rename auto-enrolled person: --rename-person Person_01 Rohan")
     p.add_argument("--list-faces", action="store_true", help="List all enrolled & auto-detected people")
@@ -237,7 +240,22 @@ def main() -> None:
                 print(f"  [score={h['semantic_score']:.3f}] {h['clip_id']} | {h['detected_label']} | {h['dive_site']}")
             return
 
-        if args.beat_reel:
+        if args.photocat:
+                pc = PhotoCatService(args.dir)
+                rep = pc.analyze_clutter_and_duplicates()
+                print(f"PhotoCat Scan ({rep['folder']}): {rep['total_photos']} photos | {len(rep['similar_groups'])} burst/dup groups | {len(rep['junk_files'])} junk/blurry | Reclaimable: {rep['reclaimable_mb']} MB")
+                if args.auto_trash_rejects:
+                    bad = [d["path"] for g in rep["similar_groups"] for d in g["duplicates"]] + [j["path"] for j in rep["junk_files"]]
+                    res = pc.clean_duplicates_and_junk(bad)
+                    print(f"Cleaned {res['trashed']} files -> Freed {res['freed_mb']} MB!")
+                return
+
+            if args.organize_photos:
+                res = PhotoCatService(args.dir).organize_and_batch_rename(args.dir, args.organize_photos, settings.dive_site, args.max_dim)
+                print(f"Organized & EXIF-renamed {res['organized']} photos into {res['dest_root']}")
+                return
+
+            if args.beat_reel:
             vids = [r["file_path"] for r in CatalogService(settings.db_path).search() if r["media_type"] == "video"]
             out = MediaService(settings.output_dir, settings.target_resolution, settings.fps, settings.ffmpeg_encoder).build_beat_synced_reel(vids, "beat_synced_reel.mp4", settings.music_track, settings.music_volume)
             print(f"Created beat-synced highlight reel -> {out}")

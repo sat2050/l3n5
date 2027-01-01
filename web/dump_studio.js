@@ -75,3 +75,16 @@ async function savePhoto() { const f = files[curIdx]; if (!f) return; const r = 
 async function trashCur() { const f = files[curIdx]; if (!f) return; await fetch('/api/trash', { method: 'POST', body: JSON.stringify({ path: f.path }) }); files.splice(curIdx, 1); openIdx(Math.min(curIdx, files.length - 1)); toast('Trashed ' + f.name); }
 document.addEventListener('keydown', e => { if (['INPUT', 'SELECT'].includes(e.target.tagName)) return; const v = document.getElementById('v'); if (e.code === 'Space' && v) { e.preventDefault(); v.paused ? v.play() : v.pause(); } else if (e.key.toLowerCase() === 'i' && v) { inPt.value = v.currentTime.toFixed(2); } else if (e.key.toLowerCase() === 'o' && v) { outPt.value = v.currentTime.toFixed(2); } else if (e.key.toLowerCase() === 'j' && v) { v.currentTime = Math.max(0, v.currentTime - 2); } else if (e.key.toLowerCase() === 'l' && v) { v.currentTime += 2; } else if (e.key.toLowerCase() === 's') { files[curIdx]?.type === 'video' ? exportAll() : savePhoto(); } else if (e.key.toLowerCase() === 'x') { trashCur(); } else if (e.key === 'ArrowDown') { e.preventDefault(); openIdx(curIdx + 1); } else if (e.key === 'ArrowUp') { e.preventDefault(); openIdx(curIdx - 1); } });
 scanDir();
+
+async function runPhotoCat() {
+  toast('PhotoCat scanning for burst duplicates, screenshots & blanks...');
+  const r = await (await fetch('/api/photocat_scan')).json();
+  const dupPaths = r.similar_groups.flatMap(g => g.duplicates.map(d => d.path));
+  const junkPaths = r.junk_files.map(j => j.path);
+  const allBad = [...dupPaths, ...junkPaths];
+  if (!allBad.length) { toast('PhotoCat: 0 duplicates or junk found!'); return; }
+  if (confirm(`PhotoCat found ${dupPaths.length} burst duplicates & ${junkPaths.length} junk/blurry files (${r.reclaimable_mb} MB). Move to Recycle Bin?`)) {
+    await fetch('/api/photocat_clean', { method: 'POST', body: JSON.stringify({ paths: allBad }) });
+    scanDir(); toast(`PhotoCat freed ${r.reclaimable_mb} MB!`);
+  }
+}

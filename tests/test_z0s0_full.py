@@ -344,3 +344,21 @@ def test_modular_transform_pipeline_and_web_assets():
     out = pipe.run(img, {"temp": 0.2, "tint": 0.3, "lut": "uw_coral_pop", "vignette": 0.2})
     assert out.shape == img.shape
     assert os.path.exists("web/dump_studio.html") and os.path.exists("web/dump_studio.css") and os.path.exists("web/dump_studio.js")
+
+def test_photocat_duplicate_cleaner_and_organizer(tmp_path):
+    from services.photocat_service import PhotoCatService
+    src = tmp_path / "raw_cam"
+    src.mkdir()
+    img = np.full((240, 320, 3), (90, 140, 110), dtype=np.uint8)
+    cv2.circle(img, (160, 120), 40, (240, 230, 210), -1)
+    p1, p2 = src / "DSC001.JPG", src / "DSC002.JPG"
+    cv2.imwrite(str(p1), img)
+    cv2.imwrite(str(p2), img)
+
+    pc = PhotoCatService(str(src))
+    rep = pc.analyze_clutter_and_duplicates()
+    assert rep["total_photos"] == 2
+    assert len(rep["similar_groups"]) == 1
+
+    org = pc.organize_and_batch_rename(str(src), str(tmp_path / "sorted"), site_tag="Andaman", max_dim=160)
+    assert org["organized"] == 2
