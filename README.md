@@ -75,8 +75,8 @@ L3N5_z0s0/
 
 | Workflow | Command |
 | :--- | :--- |
-| **Lunar / Planetary Wavelet + Deconvolution Master** | `Z:\\lens\\Scripts\\python.exe main.py --astro-enhance "C:\\temp\\media\\moon.jpg"` |
-| **Lucky-Imaging Burst or 4K Video Stacker (Top 25% Seeing)** | `Z:\\lens\\Scripts\\python.exe main.py --lucky-stack "C:\\temp\\media\\moon_video.mp4"` |
+| **Lunar / Planetary Wavelet + Deconvolution Master** | `python main.py --astro-enhance "C:\\temp\\media\\moon.jpg"` |
+| **Lucky-Imaging Burst or 4K Video Stacker (Top 25% Seeing)** | `python main.py --lucky-stack "C:\\temp\\media\\moon_video.mp4"` |
 | **Bracketed Exposure HDR Merge** | `python main.py --hdr-merge shot_m2.jpg shot_0.jpg shot_p2.jpg` |
 | **Macro Focus Stacking** | `python main.py --focus-stack macro_1.jpg macro_2.jpg macro_3.jpg` |
 | **Wide Panorama Stitcher** | `python main.py --stitch-pano pano_1.jpg pano_2.jpg pano_3.jpg` |
